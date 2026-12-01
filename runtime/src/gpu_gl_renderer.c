@@ -844,6 +844,13 @@ int gl_renderer_coh_get(uint64_t seq, GlCohEvent *out) {
 #define GL_PRES_RING_CAP 4096
 static GlPresEvent s_pres_ring[GL_PRES_RING_CAP];
 static uint64_t    s_pres_seq = 0;
+static uint32_t s_resize_serial, s_resize_frame, s_resize_ms;
+
+void gl_renderer_note_drawable_resize(void) {
+    ++s_resize_serial;
+    s_resize_frame = (uint32_t)s_frame_count;
+    s_resize_ms = (uint32_t)SDL_GetTicks();
+}
 
 static void pres_record(int path, int dx, int dy, int w, int h,
                         int lx, int ly, int lw, int lh) {
@@ -859,6 +866,14 @@ static void pres_record(int path, int dx, int dy, int w, int h,
     e->frame = (uint32_t)s_frame_count;
     e->t_ms  = (uint32_t)SDL_GetTicks();
     e->path  = (uint8_t)path;
+    e->resize_serial = s_resize_serial;
+    e->resize_frame = s_resize_frame;
+    e->resize_ms = s_resize_ms;
+    SDL_GL_GetDrawableSize(s_win, &e->drawable_w, &e->drawable_h);
+    e->sidecar_w = path == GL_PRES_WIDE ? g_wide_w * s_scale : 0;
+    e->sidecar_h = path == GL_PRES_WIDE ? wide_height() * s_scale : 0;
+    e->extra_x = ws_nw_extra();
+    e->extra_y = 2 * psx_mod_widescreen_y_margin();
     e->glerr = probe_pixels ? (uint16_t)glGetError() : 0;
     e->dx = (int16_t)dx; e->dy = (int16_t)dy;
     e->w  = (int16_t)w;  e->h  = (int16_t)h;
@@ -4790,6 +4805,7 @@ int gl_renderer_present_hold_last(void) {
          * full-window image (GL without interp). */
         hold_capture_drawable();
     }
+    pres_record(GL_PRES_HOLD, 0, 0, s_hold_tw, s_hold_th, lx, ly, lw, lh);
     latency_ring_mark(LAT_SWAP_BEGIN);
     gl_swap_with_osd();
     latency_ring_mark(LAT_SWAP_END);
@@ -5021,11 +5037,10 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
             fbo = s_wide_fbo[i]; tex = s_wide_tex[i]; break;
         }
     if (!fbo) {
-        /* The parity being scanned out might not have been rendered since
-         * the resize. Repeat the completed frame, not canonical VRAM whose
-         * HUD or draw band may already be laid out for the new canvas. */
-        if (s_drawable_canvas_present && s_force_present_remaining > 0 &&
-            gl_renderer_present_hold_last()) {
+        /* If the display parity has not been drawn at the new size, leave
+         * the committed buffer alone. Resizing the hold texture to fit the
+         * new drawable would commit a different, incorrectly fitted frame. */
+        if (s_drawable_canvas_present && s_force_present_remaining > 0) {
             present_force_consumed();
             return 1;
         }

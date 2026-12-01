@@ -128,6 +128,7 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
  * for the widescreen field-of-view hack. */
 void gl_renderer_set_display_aspect(int num, int den);
 void gl_renderer_set_drawable_canvas_present(int active);
+void gl_renderer_note_drawable_resize(void);
 
 /* Select full native-wide mirror rendering instead of the centre-splice fast
  * path. Textured edge expansion needs the complete mirror surface. */
@@ -180,11 +181,16 @@ enum {
     GL_PRES_WIDE  = 1,   /* native-wide FBO blit present                       */
     GL_PRES_CPU   = 2,   /* CPU-readout quad present (24-bit FMV / forced)     */
     GL_PRES_BLANK = 3,   /* display-disabled black present                     */
+    GL_PRES_HOLD = 5,    /* repeated drawable/native capture */
     GL_PRES_INTERP = 4,  /* host-refresh interpolation sub-present              */
 };
 
 typedef struct {
     uint32_t frame;        /* s_frame_count at swap                        */
+    uint32_t resize_serial, resize_frame, resize_ms;
+    int32_t drawable_w, drawable_h;
+    int32_t sidecar_w, sidecar_h; /* allocated dimensions in physical texels */
+    int32_t extra_x, extra_y;     /* total additional native canvas pixels */
     uint32_t t_ms;         /* SDL_GetTicks() at swap                       */
     uint8_t  path;         /* GL_PRES_*                                    */
     uint8_t  px_r, px_g, px_b; /* backbuffer sample at letterbox centre    */

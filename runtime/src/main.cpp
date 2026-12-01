@@ -1303,6 +1303,7 @@ static constexpr PixelAspect kSquarePixels{1, 1};
 // value claims the first measured limit in a populated room.
 static constexpr CanvasMargins kDrawableGuard{1024 - kNativeCanvas.width, 256};
 static CanvasSize g_drawable_canvas = kNativeCanvas;
+static CanvasSize g_canvas_drawable = {};
 extern "C" void gpu_ws_set_vertical_margin(int margin);
 extern "C" int psx_mod_widescreen_y_margin(void);
 
@@ -1582,6 +1583,7 @@ static void update_adaptive_widescreen() {
 
     int num = width, den = height;
     if (g_ws_drawable_hor_plus) {
+        g_canvas_drawable = {width, height};
         g_drawable_canvas = solve_drawable_canvas(
             {width, height}, kNativeCanvas, kSquarePixels, kDrawableGuard,
             g_drawable_canvas);
@@ -6490,6 +6492,15 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
         /* Pump SDL events to prevent window freeze. */
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
+            if (g_gl_active &&
+#if defined(PSX_SDL3)
+                ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED &&
+                ev.window.windowID == SDL_GetWindowID(sdl_window)
+#else
+                ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED &&
+                ev.window.windowID == SDL_GetWindowID(sdl_window)
+#endif
+            ) gl_renderer_note_drawable_resize();
             if (ev.type == SDL_QUIT) {
                 if (psx_netplay_active()) {
                     netplay_soft_exit("sdl_window_close");
@@ -7080,6 +7091,17 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
         if (g_gl_active)
             gl_renderer_set_interpolation_suspended(
                 fmv_frame || mdec_recently_active(2));
+
+        if (!fmv_frame && g_gl_active && g_ws_drawable_hor_plus &&
+            g_canvas_drawable.width > 0) {
+            int dw = 0, dh = 0;
+            SDL_GL_GetDrawableSize(sdl_window, &dw, &dh);
+            // The completed guest frame was built for the previous drawable.
+            // Do not commit a newly letterboxed copy of it. Wayland retains
+            // the last buffer; the epilogue updates the budget for the next draw.
+            if (dw != g_canvas_drawable.width || dh != g_canvas_drawable.height)
+                return ep;
+        }
 
         /* Canonical present width. Native-wide does NOT widen the canonical read
          * (that bled across adjacent framebuffers); it composites into a separate

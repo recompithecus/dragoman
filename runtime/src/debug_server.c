@@ -9287,29 +9287,31 @@ extern uint64_t gl_renderer_pres_total(void);
 
 static void handle_gl_present_ring(int id, const char *json)
 {
-    static const char *path_name[5] = { "vram", "wide", "cpu", "blank", "interp" };
+    static const char *path_name[] = { "vram", "wide", "cpu", "blank", "interp", "hold" };
     int n = json_get_int(json, "n", 300);
     if (n < 1) n = 1;
     if (n > 4096) n = 4096;
     uint64_t total = gl_renderer_pres_total();
     uint64_t start = total > (uint64_t)n ? total - (uint64_t)n : 0;
-    int bufsz = 96 + n * 112;
+    int bufsz = 96 + n * 256;
     char *buf = (char *)malloc((size_t)bufsz);
     if (!buf) { send_err(id, "alloc failed"); return; }
     int pos = snprintf(buf, bufsz,
                        "{\"id\":%d,\"ok\":true,\"total\":%llu,\"now_ms\":%u,\"events\":[",
                        id, (unsigned long long)total, (unsigned)SDL_GetTicks());
     int first = 1;
-    for (uint64_t s = start; s < total && pos < bufsz - 160; s++) {
+    for (uint64_t s = start; s < total && pos < bufsz - 256; s++) {
         GlPresEvent e;
         if (!gl_renderer_pres_get(s, &e)) continue;
         pos += snprintf(buf + pos, bufsz - pos,
-                        "%s[%llu,%u,\"%s\",%u,[%d,%d,%d,%d],[%d,%d,%d,%d],[%u,%u,%u],%u,[%u,%u,%u,%u]]",
+                        "%s[%llu,%u,\"%s\",%u,[%d,%d,%d,%d],[%d,%d,%d,%d],[%u,%u,%u],%u,[%u,%u,%u,%u],[%d,%d],[%d,%d],[%d,%d],[%u,%u,%u]]",
                         first ? "" : ",", (unsigned long long)s, e.frame,
-                        e.path < 5 ? path_name[e.path] : "?", e.t_ms,
+                        e.path < 6 ? path_name[e.path] : "?", e.t_ms,
                         e.dx, e.dy, e.w, e.h, e.lx, e.ly, e.lw, e.lh,
                         e.px_r, e.px_g, e.px_b, e.glerr,
-                        e.src_r, e.src_g, e.src_b, e.src_valid);
+                        e.src_r, e.src_g, e.src_b, e.src_valid,
+                        e.drawable_w, e.drawable_h, e.sidecar_w, e.sidecar_h,
+                        e.extra_x, e.extra_y, e.resize_serial, e.resize_frame, e.resize_ms);
         first = 0;
     }
     pos += snprintf(buf + pos, bufsz - pos, "]}");
