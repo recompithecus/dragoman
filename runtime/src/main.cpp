@@ -32,6 +32,7 @@
 extern "C" void psx_event_step_conservative_env_init(void);
 #include "overlay_backend.h"
 #include "gpu.h"
+#include "drawable_canvas.h"
 #include "png_read.h"
 #include "interrupts.h"
 #include "present_ring.h"
@@ -1285,6 +1286,26 @@ static bool          g_ws_adaptive_view = false;
 static int           g_ws_adaptive_max_num = 16;
 static int           g_ws_adaptive_max_den = 9;
 
+/* Opt-in square-pixel native 2D canvas. The native-wide backend keeps the
+ * canonical guest framebuffer; only the mirror gains columns. */
+static bool g_ws_drawable_hor_plus = false;
+extern "C" void psx_mod_enable_drawable_hor_plus(void) {
+    g_ws_drawable_hor_plus = true;
+    g_ws_adaptive_view = true;
+}
+
+static bool g_gl_active = false;
+static int g_gl_fbo_present = 1;
+
+static constexpr CanvasSize kNativeCanvas{320, 240};
+static constexpr PixelAspect kSquarePixels{1, 1};
+// GP0 signed 11-bit right edge and provisional sidecar Y budget. Neither
+// value claims the first measured limit in a populated room.
+static constexpr CanvasMargins kDrawableGuard{1024 - kNativeCanvas.width, 256};
+static CanvasSize g_drawable_canvas = kNativeCanvas;
+extern "C" void gpu_ws_set_vertical_margin(int margin);
+extern "C" int psx_mod_widescreen_y_margin(void);
+
 extern "C" int psx_mod_set_fixed_display_aspect(
     uint32_t numerator, uint32_t denominator) {
     if (numerator == 0 || denominator == 0 ||
@@ -1548,11 +1569,25 @@ static void update_adaptive_widescreen() {
     if (!g_ws_adaptive_view || !sdl_window) return;
 
     int width = 0, height = 0;
-    SDL_GetWindowSize(sdl_window, &width, &height);
+    if (g_ws_drawable_hor_plus) {
+        if (sdl_renderer) SDL_GetRendererOutputSize(sdl_renderer, &width, &height);
+        else SDL_GL_GetDrawableSize(sdl_window, &width, &height);
+    } else SDL_GetWindowSize(sdl_window, &width, &height);
     if (width <= 0 || height <= 0) return;
 
     int num = width, den = height;
-    if ((int64_t)width * 3 <= (int64_t)height * 4) {
+    if (g_ws_drawable_hor_plus) {
+        g_drawable_canvas = solve_drawable_canvas(
+            {width, height}, kNativeCanvas, kSquarePixels, kDrawableGuard,
+            g_drawable_canvas);
+        num = g_drawable_canvas.width;
+        den = g_gl_active && g_gl_fbo_present ? g_drawable_canvas.height
+                                             : kNativeCanvas.height;
+        gpu_ws_set_vertical_margin((den - kNativeCanvas.height) / 2);
+        const int divisor = aspect_gcd(num, den);
+        num /= divisor;
+        den /= divisor;
+    } else if ((int64_t)width * 3 <= (int64_t)height * 4) {
         num = 4; den = 3;
     } else if ((int64_t)width * g_ws_adaptive_max_den >=
                (int64_t)height * g_ws_adaptive_max_num) {
@@ -1608,12 +1643,10 @@ extern "C" void psx_ws_set_native_wide(int on) {
 }
 extern "C" int psx_ws_get_native_wide(void) { return g_ws_native_wide; }
 
-static bool          g_gl_active = false;    /* GL context live -> GL present path */
 static bool          g_vk_active = false;    /* Vulkan context live -> VK present path */
 /* Present straight from the FBO (fast, no readback). Set PSX_GL_FORCE_CPU_PRESENT=1
  * to force the software readout path instead — a diagnostic/fallback that also
  * keeps CPU VRAM current every frame (so screenshots reflect the screen). */
-static int           g_gl_fbo_present = 1;
 
 /* Debug-server "present_capture": route to the live present path. GL captures
  * the drawable (post-filter, pre-OSD) plus source/reference companions; the
