@@ -3978,8 +3978,10 @@ static void gp0_exec_mono_line(void) {
     parse_vertex(gp0_cmd_buf[2], &x1, &y1);
     if (psx_gpu_line_oversize(x0, y0, x1, y1)) return;
     int32_t vx[2] = { x0, x1 };
+    int32_t vy[2] = { y0, y1 };
     ws_nw_hud_shift_vertices(vx, vy, 2);
     x0 = vx[0]; x1 = vx[1];
+    y0 = vy[0]; y1 = vy[1];
     x0 += draw_offset_x; y0 += draw_offset_y;
     x1 += draw_offset_x; y1 += draw_offset_y;
     {
@@ -4000,8 +4002,10 @@ static void gp0_exec_shaded_line(void) {
     parse_vertex(gp0_cmd_buf[3], &x1, &y1);
     if (psx_gpu_line_oversize(x0, y0, x1, y1)) return;
     int32_t vx[2] = { x0, x1 };
+    int32_t vy[2] = { y0, y1 };
     ws_nw_hud_shift_vertices(vx, vy, 2);
     x0 = vx[0]; x1 = vx[1];
+    y0 = vy[0]; y1 = vy[1];
     x0 += draw_offset_x; y0 += draw_offset_y;
     x1 += draw_offset_x; y1 += draw_offset_y;
     {
