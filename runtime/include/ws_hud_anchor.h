@@ -19,6 +19,7 @@ typedef struct {
     uint32_t command_addr;
     uint32_t frame;
     int8_t anchor;
+    int8_t anchor_y;
     uint8_t used;
     /* The primitive's X came out of the GTE and already carries the
      * widescreen squash about the display centre (see ws_gte_sxy.h). The
@@ -27,6 +28,24 @@ typedef struct {
     uint8_t projected;
     WsPrepassPacketGuard guard;
 } WsHudAnchorTag;
+
+/* -1/0/+1 keep the original signed X contract. These reserved options
+ * encode explicit Y anchors and an independent left/center/right choice. */
+#define WS_HUD_TOP_CENTER 0x41
+#define WS_HUD_BOTTOM_CENTER 0x51
+
+static inline int ws_hud_anchor_x(int anchor) {
+    if (anchor >= WS_HUD_TOP_CENTER - 1 && anchor <= WS_HUD_TOP_CENTER + 1)
+        return anchor - WS_HUD_TOP_CENTER;
+    if (anchor >= WS_HUD_BOTTOM_CENTER - 1 && anchor <= WS_HUD_BOTTOM_CENTER + 1)
+        return anchor - WS_HUD_BOTTOM_CENTER;
+    return anchor;
+}
+static inline int ws_hud_anchor_y(int anchor) {
+    if (anchor >= WS_HUD_TOP_CENTER - 1 && anchor <= WS_HUD_TOP_CENTER + 1) return -1;
+    if (anchor >= WS_HUD_BOTTOM_CENTER - 1 && anchor <= WS_HUD_BOTTOM_CENTER + 1) return 1;
+    return 0;
+}
 
 static inline int ws_hud_anchor_clamp(int anchor) {
     if (anchor < 0) return -1;
@@ -81,7 +100,8 @@ static inline void ws_hud_anchor_insert_stored(WsHudAnchorTag *tags,
     tags[victim].used = 1;
     tags[victim].command_addr = command_addr;
     tags[victim].frame = frame;
-    tags[victim].anchor = (int8_t)ws_hud_anchor_clamp(anchor);
+    tags[victim].anchor = (int8_t)ws_hud_anchor_clamp(projected ? anchor : ws_hud_anchor_x(anchor));
+    tags[victim].anchor_y = projected ? 0 : (int8_t)ws_hud_anchor_y(anchor);
     tags[victim].projected = projected ? 1u : 0u;
     tags[victim].guard = *guard;
 }
@@ -114,14 +134,15 @@ enum {
     WS_HUD_ANCHOR_GUARD_MISMATCH = -2
 };
 
-static inline int ws_hud_anchor_lookup_result_ex(const WsHudAnchorTag *tags,
+static inline int ws_hud_anchor_lookup_result_axes(const WsHudAnchorTag *tags,
                                                  uint32_t count,
                                                  uint32_t command_addr,
                                                  const uint32_t *words,
                                                  uint32_t word_count,
                                                  uint32_t frame,
                                                  int *out_anchor,
-                                                 int *out_projected) {
+                                                 int *out_projected,
+                                                 int *out_y) {
     if (!tags || !count || !words) return WS_HUD_ANCHOR_ABSENT;
     uint32_t idx = ws_hud_anchor_slot(command_addr) & (count - 1u);
     for (uint32_t i = 0; i < WS_HUD_ANCHOR_PROBES && i < count; i++) {
@@ -135,9 +156,18 @@ static inline int ws_hud_anchor_lookup_result_ex(const WsHudAnchorTag *tags,
             return WS_HUD_ANCHOR_GUARD_MISMATCH;
         if (out_anchor) *out_anchor = tag->anchor;
         if (out_projected) *out_projected = tag->projected;
+        if (out_y) *out_y = tag->anchor_y;
         return WS_HUD_ANCHOR_HIT;
     }
     return WS_HUD_ANCHOR_ABSENT;
+}
+
+static inline int ws_hud_anchor_lookup_result_ex(const WsHudAnchorTag *tags,
+                                                 uint32_t count, uint32_t addr,
+                                                 const uint32_t *words, uint32_t n,
+                                                 uint32_t frame, int *x, int *projected) {
+    return ws_hud_anchor_lookup_result_axes(tags, count, addr, words, n, frame,
+                                            x, projected, 0);
 }
 
 static inline int ws_hud_anchor_lookup_result(const WsHudAnchorTag *tags,

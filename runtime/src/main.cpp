@@ -4026,7 +4026,13 @@ static int host_refresh_matches_guest_cadence(void) {
     if (g_host_refresh_hz <= 0.0 || g_guest_frame_period_ms <= 0.0)
         return 0;
     const double guest_hz = 1000.0 / g_guest_frame_period_ms;
-    return std::fabs(g_host_refresh_hz - guest_hz) <= guest_hz * 0.02;
+    static const bool allow_divisor = [] {
+        const char* value = std::getenv("PSX_HOST_REFRESH_DIVISOR");
+        return value && std::strcmp(value, "1") == 0;
+    }();
+    return psx_host_refresh_divisor(guest_hz, g_host_refresh_hz,
+        allow_divisor && g_video_vsync == 1 && !g_frame_interpolation &&
+        !g_mod_native_vblank_rate);
 }
 
 static void refresh_host_display_cadence(int force_log, int force_probe) {
@@ -4079,10 +4085,15 @@ static void refresh_host_display_cadence(int force_log, int force_probe) {
     if (display_changed || refresh_changed)
         gl_renderer_invalidate_display_rate();
     g_frame_period_ms = g_guest_frame_period_ms;
-    if (host_refresh_matches_guest_cadence()) {
-        g_frame_period_ms = 1000.0 / host_hz;
-        std::printf("psxrecomp: sync-to-host-refresh: pacing to %.1f Hz panel "
-                    "(%.4f ms/frame)\n", host_hz, g_frame_period_ms);
+    if (const int divisor = host_refresh_matches_guest_cadence()) {
+        g_frame_period_ms = 1000.0 * divisor / host_hz;
+        if (divisor == 1) {
+            std::printf("psxrecomp: sync-to-host-refresh: pacing to %.1f Hz panel "
+                        "(%.4f ms/frame)\n", host_hz, g_frame_period_ms);
+        } else {
+            std::printf("psxrecomp: sync-to-host-refresh: %d:1 on %.3f Hz panel "
+                        "(%.4f ms/frame)\n", divisor, host_hz, g_frame_period_ms);
+        }
     } else if (host_hz > 0.0) {
         std::printf("psxrecomp: host panel %.1f Hz does not match guest "
                     "cadence; keeping %.2f Hz pacing\n",
@@ -4204,7 +4215,7 @@ static int present_vsync_owns_cadence(void) {
         return 0;
     if (g_netplay_vsync_forced_off || psx_netplay_active())
         return 0;
-    return host_refresh_matches_guest_cadence();
+    return host_refresh_matches_guest_cadence() == 1;
 }
 
 /* C accessor for the renderers (frame_pacing.h). The GL present-skip

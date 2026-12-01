@@ -1505,7 +1505,7 @@ struct GameConfig {
     //   count_site:    either the `li rt,21` column-count load (addiu/ori), or
     //                  the loop-closing inline `slti[u] rt,index,21` bound
     //                  compare (MMX4/MMX5).
-    //   startcol_site: the `andi rt,rs,0x3f` start tile-column mask.
+    //   startcol_site: the start tile column (`andi` wrap mask or unmasked `sra`).
     //   startx_site:   the `sra rd,rt,sa` or `subu rd,zero,rt` start screen-x.
     // 0 = unset (feature off). Verified by opcode at gen time.
     uint32_t ws_bg2d_count_site    = 0;

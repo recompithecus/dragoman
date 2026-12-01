@@ -7,6 +7,19 @@
 #include "ws_radial_screen_mask.h"
 #include "fixtures/gex2_radial_mask_layout.inc"
 int main(void) {
+    const int32_t full_x[4] = {0, 320, 0, 320};
+    const int32_t strip_x[4] = {0, 160, 0, 160};
+    int32_t full_y[4] = {0, 0, 240, 240};
+    int32_t top_y[4] = {0, 0, 20, 20};
+    ws_screen_mask_expand_y(full_x, full_y, 320, 240, 0);
+    assert(full_y[0] == 0 && full_y[3] == 240);
+    ws_screen_mask_expand_y(full_x, full_y, 320, 240, 38);
+    assert(full_y[0] == -38 && full_y[3] == 278);
+    ws_screen_mask_expand_y(strip_x, top_y, 320, 240, 38);
+    assert(top_y[0] == 0 && top_y[3] == 20);
+    ws_screen_mask_expand_y(full_x, top_y, 320, 240, 38);
+    assert(top_y[0] == -38 && top_y[3] == 20);
+
     int32_t x[4]={-96,160,-96,68},y[4]={0,0,240,240};
     WsScreenMaskBand b;
     for(int margin=0;margin<16000;margin+=53) {

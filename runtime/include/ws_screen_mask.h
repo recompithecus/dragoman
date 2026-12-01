@@ -51,4 +51,13 @@ static inline int ws_screen_mask_bands(const int32_t x[4], const int32_t y[4],
     }
     return ws_screen_mask_band(x, y, width, height, margin, out);
 }
+/* Only a full-width owned panel can follow the top/bottom reveal. A single
+ * adjusted rectangle preserves its interior edge and blend order. */
+static inline void ws_screen_mask_expand_y(const int32_t x[4], int32_t y[4],
+                                           int width, int height, int margin) {
+    if (margin <= 0 || width <= 0 || height <= 0 || x[0] != x[2] || x[1] != x[3] ||
+        x[0] > 0 || x[1] < width || y[0] != y[1] || y[2] != y[3] || y[0] >= y[2]) return;
+    if (y[0] <= 0 && y[0] > -margin) y[0] = y[1] = -margin;
+    if (y[2] >= height && y[2] < height + margin) y[2] = y[3] = height + margin;
+}
 #endif

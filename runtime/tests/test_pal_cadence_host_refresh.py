@@ -22,15 +22,15 @@ require(
     "guest cadence must derive from the current frame period",
 )
 require(
-    "return std::fabs(g_host_refresh_hz - guest_hz) <= guest_hz * 0.02;",
+    "return psx_host_refresh_divisor(guest_hz, g_host_refresh_hz,",
     "host refresh tolerance must be relative to the current guest cadence",
 )
 require(
-    "if (host_refresh_matches_guest_cadence())",
+    "if (const int divisor = host_refresh_matches_guest_cadence())",
     "host-refresh sync must not overwrite PAL timing from a hard-coded 60 Hz check",
 )
 require(
-    "return host_refresh_matches_guest_cadence();",
+    "return host_refresh_matches_guest_cadence() == 1;",
     "driver vsync cadence ownership must respect the active guest cadence",
 )
 

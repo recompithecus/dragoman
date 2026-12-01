@@ -430,6 +430,14 @@ void psx_mod_tag_hud_primitive(uint32_t primitive, int edge);
  * owns classification and must tag each completed packet. Pass the word
  * immediately before the GP0 colour command; for a compound E1+SPRT packet
  * this is its E1 word (P_TAG+4). */
+enum PsxModHudAnchor {
+    PSX_MOD_HUD_TOP_LEFT = 0x40,
+    PSX_MOD_HUD_TOP_CENTER = 0x41,
+    PSX_MOD_HUD_TOP_RIGHT = 0x42,
+    PSX_MOD_HUD_BOTTOM_LEFT = 0x50,
+    PSX_MOD_HUD_BOTTOM_CENTER = 0x51,
+    PSX_MOD_HUD_BOTTOM_RIGHT = 0x52
+};
 void psx_mod_anchor_hud_primitive(uint32_t primitive, int edge);
 /* As psx_mod_anchor_hud_primitive, for a packet whose X coordinates came out
  * of the GTE (so they already carry the widescreen squash about the display

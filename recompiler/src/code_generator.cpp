@@ -2094,9 +2094,14 @@ std::string CodeGenerator::translate_instruction_core(uint32_t addr, uint32_t in
             uint16_t imm = get_imm16_u(instr);
             return fmt::format("{} = (uint32_t)psx_ws_bg2d_startcol((int)({} & 0x{:X}u), 0x{:X}u);{}",
                                reg_name(rt), reg_name(rs), imm, imm, comment);
+        } else if (opcode == 0x00 && (instr & 0x3F) == 0x03 && get_rs(instr) == 0) {
+            // sra rd,rt,sa: direct map indexing, with no wrap mask.
+            uint32_t rt = get_rt(instr), rd = get_rd(instr), sh = get_shamt(instr);
+            return fmt::format("{} = (uint32_t)psx_ws_bg2d_startcol((int32_t){} >> {}, 0xFFFFFFFFu);{}",
+                               reg_name(rd), reg_name(rt), sh, comment);
         } else if (!config_.overlay_mode) {
             fmt::print(stderr, "ERROR: [widescreen.bg2d] startcol_site 0x{:08X} is not "
-                       "andi (opcode 0x{:02X})\n", addr, opcode);
+                       "andi or sra (instr 0x{:08X})\n", addr, instr);
             std::exit(1);
         }
     }

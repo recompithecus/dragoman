@@ -1940,7 +1940,8 @@ int psx_ws_bg2d_cols(int base) {
  * their loop bound before calculating the starting column. */
 int psx_ws_bg2d_startcol(int col, unsigned mask) {
     mmx6_bg_refill_tick();
-    return (col - ws_bg2d_left_cols()) & (int)mask;
+    const int start = col - ws_bg2d_left_cols();
+    return mask == UINT32_MAX ? start : (start & (int)mask);
 }
 /* Start screen-x: LEFT*16 further left. */
 int psx_ws_bg2d_startx(int x)        { return x - ws_bg2d_left_cols() * 16; }
@@ -2939,7 +2940,7 @@ static int ws_nw_radial_mask_transform(int32_t x[4], int32_t y[4]) {
     return 1;
 }
 
-static int ws_explicit_hud_anchor_ex(int *out_anchor, int *out_projected) {
+static int ws_explicit_hud_anchor_ex(int *out_anchor, int *out_projected, int *out_y) {
     if (gp0_cmd_source_addr == 0xFFFFFFFFu)
         return 0;
     if (gp0_words_needed <= 0 || gp0_words_needed > 12)
@@ -2949,10 +2950,10 @@ static int ws_explicit_hud_anchor_ex(int *out_anchor, int *out_projected) {
         (command_addr >= psx_ram_live_bytes() &&
          !psx_mod_gpu_dma_memory_contains(command_addr, 4u))) return 0;
     int anchor = 0, projected = 0;
-    int result = ws_hud_anchor_lookup_result_ex(
+    int result = ws_hud_anchor_lookup_result_axes(
         ws_hud_anchor_tags, WS_HUD_ANCHOR_TABLE_SIZE, GPU_RAM_KEY(command_addr),
         gp0_cmd_buf, (uint32_t)gp0_words_needed, (uint32_t)s_frame_count,
-        &anchor, &projected);
+        &anchor, &projected, out_y);
     ws_tag_stats_note_lookup(&ws_hud_tag_stats, result);
     if (result != WS_HUD_ANCHOR_HIT)
         return 0;
@@ -2961,7 +2962,7 @@ static int ws_explicit_hud_anchor_ex(int *out_anchor, int *out_projected) {
     return 1;
 }
 static int ws_explicit_hud_anchor(int *out_anchor) {
-    return ws_explicit_hud_anchor_ex(out_anchor, NULL);
+    return ws_explicit_hud_anchor_ex(out_anchor, NULL, NULL);
 }
 
 /* Sides the executing quad may grow into the reveal (0 when untagged). An
@@ -2995,7 +2996,7 @@ static int ws_nw_explicit_hud_delta(int32_t *out_delta) {
 static int ws_projection_hud_anchor_ex(int32_t *out_anchor, int *out_projected) {
     if (!ws_active()) return 0;
     int edge, projected = 0;
-    if (!ws_explicit_hud_anchor_ex(&edge, &projected)) return 0;
+    if (!ws_explicit_hud_anchor_ex(&edge, &projected, NULL)) return 0;
     if (out_projected) *out_projected = projected;
     if (out_anchor)
         *out_anchor = ws_disp_x() + (edge < 0 ? 0 : edge > 0 ? ws_disp_w() : ws_disp_w() / 2);
@@ -5415,6 +5416,14 @@ static inline int draw_area_wide_y_margin(void) {
     return ws_nw_y_margin;
 }
 
+static inline int32_t ws_packet_draw_y(void) {
+    const int margin = draw_area_wide_y_margin();
+    int anchor = 0;
+    if (margin && !ws_explicit_hud_anchor_ex(NULL, NULL, &anchor) && ws_nw_left_hud_packet())
+        anchor = -1;
+    return draw_offset_y + anchor * margin;
+}
+
 static inline int draw_area_out_point(int32_t x, int32_t y) {
     int32_t left, right;
     draw_area_host_x_bounds(&left, &right);
@@ -5544,7 +5553,7 @@ static void gp0_exec_mono_tri(void) {
     ws_nw_hud_shift_vertices(vx, 3);
     for (int i = 0; i < 3; i++) {
         vx[i] += draw_offset_x;
-        vy[i] += draw_offset_y;
+        vy[i] += ws_packet_draw_y();
     }
     if (draw_area_out_bbox(vx, vy, 3)) return;
     gr_set_semi_transparency(semi_trans, (int)semi_transparency);
@@ -5577,7 +5586,7 @@ static void gp0_exec_mono_quad(void) {
         ws_local_viewport_divider(vx[0], vy[0], vx[1], vy[2], color, semi_trans)) {
         gr_wide_disable_target();
         gr_set_semi_transparency(0, (int)semi_transparency);
-        gr_draw_flat_rect(vx[0] + draw_offset_x, vy[0] + draw_offset_y,
+        gr_draw_flat_rect(vx[0] + draw_offset_x, vy[0] + ws_packet_draw_y(),
                           vx[1] - vx[0], vy[2] - vy[0], color);
         ws_nw_sync_target();
         return;
@@ -5604,7 +5613,7 @@ static void gp0_exec_mono_quad(void) {
             gr_set_semi_transparency(semi_trans, (int)semi_transparency);
             for (int i = 0; i < count; i++)
                 gr_draw_flat_rect(bands[i].x + draw_offset_x,
-                                  bands[i].y + draw_offset_y,
+                                  bands[i].y + ws_packet_draw_y(),
                                   bands[i].w, bands[i].h, color);
         }
     }
@@ -5613,13 +5622,14 @@ static void gp0_exec_mono_quad(void) {
      * mask's own OT position/blend mode. Canonical VRAM clips it away. */
     if (screen_mask) {
         WsScreenMaskBand bands[2];
+        ws_screen_mask_expand_y(vx, vy, ws_disp_w(), ws_disp_h(), draw_area_wide_y_margin());
         int count = ws_screen_mask_bands(vx, vy, ws_disp_w(), ws_disp_h(),
                                          draw_area_wide_x_margin(), bands);
         if (count) {
             gr_set_semi_transparency(semi_trans, (int)semi_transparency);
             for (int i = 0; i < count; i++)
                 gr_draw_flat_rect(bands[i].x + draw_offset_x,
-                                  bands[i].y + draw_offset_y,
+                                  bands[i].y + ws_packet_draw_y(),
                                   bands[i].w, bands[i].h, color);
         }
     }
@@ -5642,7 +5652,7 @@ static void gp0_exec_mono_quad(void) {
         int h = (int)(vy[2] - vy[0]);
         ws_expand_fullscreen_rect(&x, y, &w, h);
         x += draw_offset_x;
-        y += draw_offset_y;
+        y += ws_packet_draw_y();
         gr_set_semi_transparency(semi_trans, (int)semi_transparency);
         gr_draw_flat_rect(x, y, w, h, color);
         return;
@@ -5653,7 +5663,7 @@ static void gp0_exec_mono_quad(void) {
     }
     for (int i = 0; i < 4; i++) {
         vx[i] += draw_offset_x;
-        vy[i] += draw_offset_y;
+        vy[i] += ws_packet_draw_y();
     }
     if (draw_area_out_bbox(vx, vy, 4)) return;
     gr_set_semi_transparency(semi_trans, (int)semi_transparency);
@@ -5704,7 +5714,7 @@ static void gp0_exec_shaded_tri(void) {
     ws_nw_hud_shift_vertices(vx, 3);
     for (int i = 0; i < 3; i++) {
         vx[i] += draw_offset_x;
-        vy[i] += draw_offset_y;
+        vy[i] += ws_packet_draw_y();
     }
     if (draw_area_out_bbox(vx, vy, 3)) return;
     gr_set_semi_transparency(semi_trans, (int)semi_transparency);
@@ -5744,7 +5754,7 @@ static void gp0_exec_shaded_quad(void) {
     }
     for (int i = 0; i < 4; i++) {
         vx[i] += draw_offset_x;
-        vy[i] += draw_offset_y;
+        vy[i] += ws_packet_draw_y();
     }
     if (draw_area_out_bbox(vx, vy, 4)) return;
     /* Capture vertex data when armed. */
@@ -5881,7 +5891,7 @@ static void gp0_exec_textured_tri(void) {
     ws_nw_hud_shift_vertices(vx, 3);
     for (int i = 0; i < 3; i++) {
         vx[i] += draw_offset_x;
-        vy[i] += draw_offset_y;
+        vy[i] += ws_packet_draw_y();
     }
     if (draw_area_out_bbox(vx, vy, 3)) return;
 
@@ -5947,7 +5957,7 @@ static void gp0_exec_textured_quad(void) {
         setup_textured_draw(color24, semi_trans, raw_texture);
         for (int i = 0; i < reveal_count; i++)
             gr_draw_textured_rect_scaled(reveal_bands[i].x + draw_offset_x,
-                                         reveal_bands[i].y + draw_offset_y,
+                                         reveal_bands[i].y + ws_packet_draw_y(),
                                          reveal_bands[i].w, reveal_bands[i].h,
                                          u[0], v[0], u[0], v[0],
                                          clut_x, clut_y, tpage);
@@ -5955,7 +5965,7 @@ static void gp0_exec_textured_quad(void) {
 
     for (int i = 0; i < 4; i++) {
         vx[i] += draw_offset_x;
-        vy[i] += draw_offset_y;
+        vy[i] += ws_packet_draw_y();
     }
     if (draw_area_out_bbox(vx, vy, 4)) return;
 
@@ -6049,7 +6059,7 @@ static void gp0_exec_shaded_textured_tri(void) {
     ws_nw_hud_shift_vertices(vx, 3);
     for (int i = 0; i < 3; i++) {
         vx[i] += draw_offset_x;
-        vy[i] += draw_offset_y;
+        vy[i] += ws_packet_draw_y();
     }
     if (draw_area_out_bbox(vx, vy, 3)) return;
 
@@ -6066,11 +6076,11 @@ static void gp0_exec_shaded_textured_tri(void) {
         if (mod_texture_packet_precision(gp0_cmd_source_addr, q, xy)) {
             gr_set_precise_triangle(1,
                 (int32_t)((xy[0] + draw_offset_x) * 65536.0f),
-                (int32_t)((xy[1] + draw_offset_y) * 65536.0f),
+                (int32_t)((xy[1] + ws_packet_draw_y()) * 65536.0f),
                 (int32_t)((xy[2] + draw_offset_x) * 65536.0f),
-                (int32_t)((xy[3] + draw_offset_y) * 65536.0f),
+                (int32_t)((xy[3] + ws_packet_draw_y()) * 65536.0f),
                 (int32_t)((xy[4] + draw_offset_x) * 65536.0f),
-                (int32_t)((xy[5] + draw_offset_y) * 65536.0f));
+                (int32_t)((xy[5] + ws_packet_draw_y()) * 65536.0f));
             gr_set_perspective_triangle(1, q[0], q[1], q[2]);
         }
     }
@@ -6121,7 +6131,7 @@ static void gp0_exec_shaded_textured_quad(void) {
     ws_nw_hud_shift_vertices(vx, 4);
     for (int i = 0; i < 4; i++) {
         vx[i] += draw_offset_x;
-        vy[i] += draw_offset_y;
+        vy[i] += ws_packet_draw_y();
     }
     if (draw_area_out_bbox(vx, vy, 4)) return;
 
@@ -6160,16 +6170,16 @@ static void gp0_exec_mono_line(void) {
             x0 + 1, (y0 > y1 ? y0 : y1) + 1, color, semi_trans)) {
         gr_wide_disable_target();
         gr_set_semi_transparency(0, (int)semi_transparency);
-        gr_draw_line(x0 + draw_offset_x, y0 + draw_offset_y,
-                      x1 + draw_offset_x, y1 + draw_offset_y, color);
+        gr_draw_line(x0 + draw_offset_x, y0 + ws_packet_draw_y(),
+                      x1 + draw_offset_x, y1 + ws_packet_draw_y(), color);
         ws_nw_sync_target();
         return;
     }
     int32_t vx[2] = { x0, x1 };
     ws_nw_hud_shift_vertices(vx, 2);
     x0 = vx[0]; x1 = vx[1];
-    x0 += draw_offset_x; y0 += draw_offset_y;
-    x1 += draw_offset_x; y1 += draw_offset_y;
+    x0 += draw_offset_x; y0 += ws_packet_draw_y();
+    x1 += draw_offset_x; y1 += ws_packet_draw_y();
     {
         int32_t lx[2] = { x0, x1 }, ly[2] = { y0, y1 };
         if (draw_area_out_bbox(lx, ly, 2)) return;
@@ -6190,8 +6200,8 @@ static void gp0_exec_shaded_line(void) {
     int32_t vx[2] = { x0, x1 };
     ws_nw_hud_shift_vertices(vx, 2);
     x0 = vx[0]; x1 = vx[1];
-    x0 += draw_offset_x; y0 += draw_offset_y;
-    x1 += draw_offset_x; y1 += draw_offset_y;
+    x0 += draw_offset_x; y0 += ws_packet_draw_y();
+    x1 += draw_offset_x; y1 += ws_packet_draw_y();
     {
         int32_t lx[2] = { x0, x1 }, ly[2] = { y0, y1 };
         if (draw_area_out_bbox(lx, ly, 2)) return;
@@ -6213,7 +6223,7 @@ static void gp0_exec_mono_rect(void) {
     if (ws_local_viewport_divider(x0, y0, x0 + w, y0 + h, color, semi_trans)) {
         gr_wide_disable_target();
         gr_set_semi_transparency(0, (int)semi_transparency);
-        gr_draw_flat_rect(x0 + draw_offset_x, y0 + draw_offset_y, w, h, color);
+        gr_draw_flat_rect(x0 + draw_offset_x, y0 + ws_packet_draw_y(), w, h, color);
         ws_nw_sync_target();
         return;
     }
@@ -6235,7 +6245,7 @@ static void gp0_exec_mono_rect(void) {
         }
     }
     x0 += ws_nw_hud_shift(x0, w);   /* native-wide HUD corner re-anchor (no-op else) */
-    x0 += draw_offset_x; y0 += draw_offset_y;
+    x0 += draw_offset_x; y0 += ws_packet_draw_y();
     if (draw_area_out_rect(x0, y0, w, h)) return;
     gr_set_semi_transparency(semi_trans, (int)semi_transparency);
     gr_draw_flat_rect(x0, y0, w, h, color);
@@ -6323,7 +6333,7 @@ static void gp0_exec_textured_rect(void) {
     int h = (gp0_cmd_buf[3] >> 16) & 0x1FF;
     if (w > 1023) w = 1023;
     if (h > 511)  h = 511;
-    ws_clear_tagged_rect_reveal(y0 + draw_offset_y, h);
+    ws_clear_tagged_rect_reveal(y0 + ws_packet_draw_y(), h);
 
     const WsTag *tile_tag = ws_screen_tag();
     if (tile_tag && tile_tag->repeat_period > 0 && w > 0 && h > 0) {
@@ -6353,7 +6363,7 @@ static void gp0_exec_textured_rect(void) {
                 int32_t x = ws_scale_about(source_x, anchor);
                 int dw = ws_scale_about(source_x + w, anchor) - x;
                 x += draw_offset_x;
-                int32_t y = y0 + draw_offset_y;
+                int32_t y = y0 + ws_packet_draw_y();
                 if (dw <= 0 || draw_area_out_rect(x, y, dw, h)) continue;
                 gr_draw_textured_rect_scaled(x, y, dw, h,
                     u0, v0, u0 + w, v0 + h,
@@ -6384,7 +6394,7 @@ static void gp0_exec_textured_rect(void) {
     }
     x0 += ws_nw_hud_shift(x0, w);   /* native-wide HUD corner re-anchor (no-op else) */
 
-    x0 += draw_offset_x; y0 += draw_offset_y;
+    x0 += draw_offset_x; y0 += ws_packet_draw_y();
     const int dw = (ws_w && ws_w != w) ? ws_w : w;
     if (draw_area_out_rect(x0, y0, dw, ws_h)) return;
     setup_textured_draw(color24, semi_trans, raw_texture);
@@ -6405,7 +6415,7 @@ static void gp0_exec_mono_dot(void) {
     parse_vertex(gp0_cmd_buf[1], &x, &y);
     { int dot_h = 1; ws_sprt_fixed_transform(&x, &y, 1, &dot_h); }   /* auto_ui squash; no-op when unadmitted */
     x += ws_nw_hud_shift(x, 1);
-    x += draw_offset_x; y += draw_offset_y;
+    x += draw_offset_x; y += ws_packet_draw_y();
     if (draw_area_out_point(x, y)) return;
     gr_set_semi_transparency(semi_trans, (int)semi_transparency);
     gr_draw_flat_rect(x, y, 1, 1, color);
@@ -6420,7 +6430,7 @@ static void gp0_exec_textured_dot(void) {
     parse_vertex(gp0_cmd_buf[1], &x0, &y0);
     { int dot_h = 1; (void)ws_sprt_fixed_transform(&x0, &y0, 1, &dot_h); }  /* position only; 1px stays 1px */
     x0 += ws_nw_hud_shift(x0, 1);
-    x0 += draw_offset_x; y0 += draw_offset_y;
+    x0 += draw_offset_x; y0 += ws_packet_draw_y();
     int u0 = gp0_cmd_buf[2] & 0xFF;
     int v0 = (gp0_cmd_buf[2] >> 8) & 0xFF;
     uint16_t clut = (uint16_t)(gp0_cmd_buf[2] >> 16);
@@ -6440,7 +6450,7 @@ static void gp0_exec_textured_8x8(void) {
     int ws_h = 8;
     int ws_w = ws_sprt_fixed_transform(&x0, &y0, 8, &ws_h);
     x0 += ws_nw_hud_shift(x0, 8);   /* native-wide HUD corner re-anchor (no-op else) */
-    x0 += draw_offset_x; y0 += draw_offset_y;
+    x0 += draw_offset_x; y0 += ws_packet_draw_y();
     const int dw = (ws_w && ws_w != 8) ? ws_w : 8;
     if (draw_area_out_rect(x0, y0, dw, ws_h)) return;
     int u0 = gp0_cmd_buf[2] & 0xFF;
@@ -6466,7 +6476,7 @@ static void gp0_exec_mono_8x8(void) {
     int ws_h = 8;
     int ws_w = ws_sprt_fixed_transform(&x0, &y0, 8, &ws_h);
     x0 += ws_nw_hud_shift(x0, 8);
-    x0 += draw_offset_x; y0 += draw_offset_y;
+    x0 += draw_offset_x; y0 += ws_packet_draw_y();
     {
         int dw = (ws_w && ws_w != 8) ? ws_w : 8;
         if (draw_area_out_rect(x0, y0, dw, ws_h)) return;
@@ -6493,7 +6503,7 @@ static void gp0_exec_textured_16x16(void) {
     int ws_h = 16;
     int ws_w = host_tile ? 0 : ws_sprt_fixed_transform(&x0, &y0, 16, &ws_h);
     if (!host_tile) x0 += ws_nw_hud_shift(x0, 16);
-    x0 += draw_offset_x; y0 += draw_offset_y;
+    x0 += draw_offset_x; y0 += ws_packet_draw_y();
     int u0 = gp0_cmd_buf[2] & 0xFF;
     int v0 = (gp0_cmd_buf[2] >> 8) & 0xFF;
     uint16_t clut = (uint16_t)(gp0_cmd_buf[2] >> 16);

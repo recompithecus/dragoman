@@ -43,6 +43,11 @@ tile generation and ring refill use that layer's actual left/right coverage.
 Actor activation uses a constant envelope covering either edge origin.
 Zero configuration is inactive; 4:3 retains the original path.
 
+`[widescreen.bg2d].startcol_site` accepts `andi` for a wrapped tile ring
+or `sra` for a signed, unwrapped direct map column. Direct map producers
+must reject columns outside their map before reading them. Unconfigured
+sites and the 4:3 path keep their original arithmetic.
+
 Tests: `ws_view_anchor_test`, `ws_view_anchor_gpu_test`, and the hidden real
 OpenGL `test_gl_readback_region.c` fixture. MMX6 is the first consumer;
 owner gameplay validation is still pending (`beads-eio.3.146`).

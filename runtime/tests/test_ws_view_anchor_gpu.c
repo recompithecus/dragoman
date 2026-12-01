@@ -69,6 +69,7 @@ int main(void) {
     g_mmx6_freshfix = 0; /* This fixture isolates geometry from tile decoding. */
     gpu_ws_bg2d_begin_view_layer(0, 0x80010000u, 6);
     assert(psx_ws_bg2d_startcol(3, 63) == 63);
+    assert(psx_ws_bg2d_startcol(3, UINT32_MAX) == -1);
     assert(psx_ws_bg2d_cols(21) == 29);
     gpu_ws_bg2d_end_view_layer(0, 0x80011000u);
     gpu_ws_bg2d_begin_view_layer(1, 0x80011000u, 6);
@@ -158,6 +159,7 @@ int main(void) {
     assert(px == -648 && py == 20);
     assert(psx_ws_bg2d_cols(21) == 21);
     assert(psx_ws_bg2d_startcol(3, 63) == 3);
+    assert(psx_ws_bg2d_startcol(-3, UINT32_MAX) == -3);
     assert(psx_ws_bg2d_startx(-5) == -5);
     assert(psx_ws_bg2d_stream_left(100) == 100);
     assert(psx_ws_bg2d_stream_right(436) == 436);
