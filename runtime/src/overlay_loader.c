@@ -2260,8 +2260,10 @@ static void init_callbacks(void) {
         {
             extern int psx_ws_x_margin_left(void);   /* ABI v22 */
             extern int psx_ws_x_margin_right(void);
+            extern int psx_ws_y_margin(void);
             s_callbacks.ws_x_margin_left  = psx_ws_x_margin_left;
             s_callbacks.ws_x_margin_right = psx_ws_x_margin_right;
+            s_callbacks.ws_y_margin = psx_ws_y_margin;
         }
         s_callbacks.ws_sprite_tag    = psx_ws_sprite_tag;
         s_callbacks.ws_backdrop_value = psx_ws_backdrop_value;
