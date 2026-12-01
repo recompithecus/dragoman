@@ -2286,7 +2286,14 @@ static void gpu_flat_rect(int x,int y,int w,int h,uint16_t c,int semi) {
         if (s_ws_ablate != 1) {
             hr_begin(0);
             gl_perf_mirror_begin();
-            wide_flat_rect_direct(0, y, g_wide_w, h, c, semi);
+            // Match the complete native band, not just its width. Horizontal
+            // strips keep their authored height; fades and flashes cover the
+            // newly revealed rows as well as columns. Only the mirror grows.
+            const int band_y = g_wide_cur_y;
+            const int full_band = g_wide_margin_y > 0 && y <= band_y &&
+                                  y + h >= band_y + 240;
+            const int my = full_band ? g_wide_margin_y : 0;
+            wide_flat_rect_direct(0, y - my, g_wide_w, h + 2 * my, c, semi);
             gl_perf_mirror_end();
             hr_end();
         }
@@ -4849,7 +4856,10 @@ void gl_renderer_present_vram(int disp_x, int disp_y, int w, int h, int linear,
     glViewport(0, 0, ww, wh);
     if (lx != 0 || ly != 0 || lw != ww || lh != wh) {
         glClearColor(0.f,0.f,0.f,1.f); glClear(GL_COLOR_BUFFER_BIT);
-        border_blit_window_bars(ww, wh, lx, lw, linear);
+        // Native Window screens (including black loading cards) use black
+        // outside the authored frame. Keep border art for legacy modes.
+        if (!s_drawable_canvas_present)
+            border_blit_window_bars(ww, wh, lx, lw, linear);
     }
     int interp_pair = interp_capture(s_hr_fbo, disp_x, disp_y, w, h,
                                      linear, force_4_3, GL_PRES_VRAM);
