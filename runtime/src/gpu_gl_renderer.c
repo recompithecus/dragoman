@@ -786,6 +786,13 @@ static void hold_invalidate(void) {
 static void letterbox_rect_aspect(int ww, int wh, int num, int den,
                                   int *x, int *y, int *w, int *h);
 static void letterbox_rect(int ww, int wh, int *x, int *y, int *w, int *h);
+/* The game canvas and host drawable are separate: keep native texels for the
+ * former and fit the final picture directly on the latter's pixel grid. */
+static int s_drawable_canvas_present;
+void gl_renderer_set_drawable_canvas_present(int active) {
+    s_drawable_canvas_present = !!active;
+}
+
 static void present_target_quad(GLuint tex, int tex_w, int tex_h,
                                 int x, int y, int w, int h, int linear,
                                 int lx, int ly, int lw, int lh, int v_flip,
@@ -4449,9 +4456,9 @@ static void vf_ensure_tex(GLuint *tex, int *cur_w, int *cur_h, int w, int h) {
  *   v_flip      : 1 = texel row 0 is the top of the picture (every source we
  *                 filter), 0 = bottom-up (screen captures — never filtered).
  * Returns 1 if it drew, 0 if the caller must fall back to the plain present. */
-static int vf_present(GLuint tex, int tex_w, int tex_h, int x, int y, int w, int h,
-                      int native_w, int native_h, int lx, int ly, int lw, int lh, int v_flip) {
-    int kind = video_filter_get();
+static int vf_present_kind(GLuint tex, int tex_w, int tex_h, int x, int y, int w, int h,
+                           int native_w, int native_h, int lx, int ly, int lw, int lh, int v_flip,
+                           int kind) {
     if (kind == VF_NONE || !v_flip || w <= 0 || h <= 0 || tex_w <= 0 || tex_h <= 0)
         return 0;
 
@@ -4670,6 +4677,12 @@ static void vf_capture_drawable_if_pending(void) {
     if (f) { ok = png_write_rgb(f, rgb, (uint32_t)ww, (uint32_t)wh); fclose(f); }
     free(rgb); free(row);
     s_vf_capture_result = ok ? 1 : -1;
+}
+
+static int vf_present(GLuint tex, int tex_w, int tex_h, int x, int y, int w, int h,
+                      int native_w, int native_h, int lx, int ly, int lw, int lh, int v_flip) {
+    return vf_present_kind(tex, tex_w, tex_h, x, y, w, h, native_w, native_h,
+                           lx, ly, lw, lh, v_flip, video_filter_get());
 }
 
 static void present_target_quad(GLuint tex, int tex_w, int tex_h,
@@ -5041,9 +5054,12 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
         s_last_dw = g_wide_w; s_last_dh = disp_h;
         return 1;
     }
-    present_target_quad(tex, g_wide_w, wide_height(),
-                        0, src_y, g_wide_w, src_h, linear, lx, ly, lw, lh, 1,
-                        g_wide_w, src_h);
+    if (!s_drawable_canvas_present || linear || video_filter_get() != VF_NONE ||
+        !vf_present_kind(tex, g_wide_w, wide_height(), 0, src_y, g_wide_w, src_h,
+                         g_wide_w, src_h, lx, ly, lw, lh, 1, VF_SHARP))
+        present_target_quad(tex, g_wide_w, wide_height(),
+                            0, src_y, g_wide_w, src_h, linear, lx, ly, lw, lh, 1,
+                            g_wide_w, src_h);
     pres_record(GL_PRES_WIDE, disp_x, src_y, g_wide_w, src_h, lx, ly, lw, lh);
     hold_capture_drawable();
     latency_ring_mark(LAT_SWAP_BEGIN);

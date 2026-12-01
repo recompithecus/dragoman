@@ -1571,7 +1571,12 @@ static void update_adaptive_widescreen() {
     int width = 0, height = 0;
     if (g_ws_drawable_hor_plus) {
         if (sdl_renderer) SDL_GetRendererOutputSize(sdl_renderer, &width, &height);
-        else SDL_GL_GetDrawableSize(sdl_window, &width, &height);
+        else {
+            SDL_GL_GetDrawableSize(sdl_window, &width, &height);
+#ifndef PSX_SDL_NO_RENDER
+            if (g_gl_active) gl_renderer_set_drawable_canvas_present(1);
+#endif
+        }
     } else SDL_GetWindowSize(sdl_window, &width, &height);
     if (width <= 0 || height <= 0) return;
 
