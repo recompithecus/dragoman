@@ -673,6 +673,7 @@ static int s_force_present_remaining = 0;
 #define HOLD_NONE     0
 #define HOLD_DRAWABLE 1
 #define HOLD_NATIVE   2
+static int    s_drawable_canvas_present;
 static int    s_hold_kind = HOLD_NONE;
 static GLuint s_hold_tex = 0;
 static GLuint s_hold_fbo = 0;
@@ -778,6 +779,13 @@ static void hold_capture_native_fbo(GLuint src_fbo, int dx, int dy, int dw, int 
     s_hold_linear = linear ? 1 : 0;
 }
 
+/* A static guest scanout still needs a new swap after a drawable resize.
+ * The hold texture records the dimensions of the last drawable we painted. */
+static int drawable_needs_repaint(int w, int h) {
+    return s_drawable_canvas_present && s_hold_kind == HOLD_DRAWABLE &&
+           (s_hold_tw != w || s_hold_th != h);
+}
+
 static void hold_invalidate(void) {
     s_hold_kind = HOLD_NONE;
 }
@@ -788,7 +796,6 @@ static void letterbox_rect_aspect(int ww, int wh, int num, int den,
 static void letterbox_rect(int ww, int wh, int *x, int *y, int *w, int *h);
 /* The game canvas and host drawable are separate: keep native texels for the
  * former and fit the final picture directly on the latter's pixel grid. */
-static int s_drawable_canvas_present;
 void gl_renderer_set_drawable_canvas_present(int active) {
     s_drawable_canvas_present = !!active;
 }
@@ -4798,7 +4805,9 @@ void gl_renderer_present_vram(int disp_x, int disp_y, int w, int h, int linear,
     flush_flat_batch();
     flush_tex_batch();
     flush_cpu_upload();
-    if (s_force_present_remaining <= 0 &&
+    int ww = 0, wh = 0; SDL_GL_GetDrawableSize(s_win, &ww, &wh);
+    if (ww < 1 || wh < 1) return;
+    if (!drawable_needs_repaint(ww, wh) && s_force_present_remaining <= 0 &&
         s_last_present_path == GL_PRES_VRAM &&
         s_last_dx == disp_x && s_last_dy == disp_y &&
         s_last_dw == w && s_last_dh == h &&
@@ -4810,7 +4819,6 @@ void gl_renderer_present_vram(int disp_x, int disp_y, int w, int h, int linear,
         return;
     }
     gl_perf_present_enter();   /* per-frame backdrop-phase reset + dbg snapshot live in here */
-    int ww = 0, wh = 0; SDL_GL_GetDrawableSize(s_win, &ww, &wh);
     int lx, ly, lw, lh;
     if (force_4_3)
         letterbox_rect_aspect(ww, wh, 4, 3, &lx, &ly, &lw, &lh);
@@ -5012,11 +5020,23 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
         if (s_wide_fbo[i] && s_wide_base[i] == wide_key(disp_x, disp_y)) {
             fbo = s_wide_fbo[i]; tex = s_wide_tex[i]; break;
         }
-    if (!fbo) return 0;
+    if (!fbo) {
+        /* The parity being scanned out might not have been rendered since
+         * the resize. Repeat the completed frame, not canonical VRAM whose
+         * HUD or draw band may already be laid out for the new canvas. */
+        if (s_drawable_canvas_present && s_force_present_remaining > 0 &&
+            gl_renderer_present_hold_last()) {
+            present_force_consumed();
+            return 1;
+        }
+        return 0;
+    }
+    int ww = 0, wh = 0; SDL_GL_GetDrawableSize(s_win, &ww, &wh);
+    if (ww < 1 || wh < 1) return 1;
     flush_flat_batch();
     flush_tex_batch();
     flush_cpu_upload();
-    if (!g_wide_margin_y && s_force_present_remaining <= 0 &&
+    if (!drawable_needs_repaint(ww, wh) && !g_wide_margin_y && s_force_present_remaining <= 0 &&
         s_last_present_path == GL_PRES_WIDE &&
         s_last_dx == disp_x && s_last_dy == disp_y &&
         s_last_dw == g_wide_w && s_last_dh == disp_h &&
@@ -5028,7 +5048,6 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
         return 1;
     }
     gl_perf_present_enter();
-    int ww = 0, wh = 0; SDL_GL_GetDrawableSize(s_win, &ww, &wh);
     int lx, ly, lw, lh;
     letterbox_rect(ww, wh, &lx, &ly, &lw, &lh);
     wide_blit_center(fbo, disp_x, disp_y, disp_h);   /* fast-path: authoritative centre */
