@@ -5413,7 +5413,8 @@ static inline int draw_area_wide_y_margin(void) {
 static inline int32_t ws_packet_draw_y(void) {
     const int margin = draw_area_wide_y_margin();
     int anchor = 0;
-    if (margin) ws_explicit_hud_anchor_ex(NULL, NULL, &anchor);
+    if (margin && !ws_explicit_hud_anchor_ex(NULL, NULL, &anchor) && ws_nw_left_hud_packet())
+        anchor = -1;
     return draw_offset_y + anchor * margin;
 }
 
