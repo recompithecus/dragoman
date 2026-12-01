@@ -367,6 +367,10 @@ static uint32_t ws_void_band = (uint32_t)-1;
 void gpu_ws_set_vertical_margin(int margin) { ws_vertical_margin = margin; }
 void gpu_ws_set_early_void(void) { ws_early_void = 1; }
 int gpu_ws_uses_early_void(void) { return ws_early_void; }
+int psx_ws_y_margin(void) {
+    // Like X activation margins, available before a room draws its first frame.
+    return ws_mode == 2 ? ws_vertical_margin : 0;
+}
 int psx_mod_widescreen_y_margin(void) {
     return ws_native_wide_active() ? ws_vertical_margin : 0;
 }
@@ -786,6 +790,9 @@ int psx_ws_cull_edge_site(uint32_t pc, uint32_t instr, int32_t *delta) {
             *delta = site->side == 0 ? -psx_ws_x_margin_left()
                    : site->side == 1 ?  psx_ws_x_margin_right()
                    : site->side == 3 ?  psx_ws_x_margin_left()
+                   : site->side == 5 ? -psx_ws_y_margin()
+                   : site->side == 6 ?  psx_ws_y_margin()
+                   : site->side == 7 ?  2 * psx_ws_y_margin()
                                      :  psx_ws_x_margin_left() + psx_ws_x_margin_right();
         }
         return 1;

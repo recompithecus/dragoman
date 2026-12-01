@@ -189,6 +189,9 @@ int psx_ws_x_margin(void) {
 int psx_ws_x_margin_left(void) {
     return g_cbs.ws_x_margin_left ? g_cbs.ws_x_margin_left() : psx_ws_x_margin();
 }
+int psx_ws_y_margin(void) {
+    return g_cbs.ws_y_margin ? g_cbs.ws_y_margin() : 0;
+}
 int psx_ws_x_margin_right(void) {
     return g_cbs.ws_x_margin_right ? g_cbs.ws_x_margin_right() : psx_ws_x_margin();
 }
