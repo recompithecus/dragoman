@@ -1886,6 +1886,7 @@ int gpu_ws_get_aspect_cone_site_debug(
 
 void gpu_ws_configure(int aspect_num, int aspect_den,
                       uint32_t sprite_anchor_addr, int hud_sprt_squash, int mode) {
+    if (mode == 0 && ws_mode == 2) gr_wide_configure(0, 0, 0);
     ws_cfg_num = aspect_num > 0 ? aspect_num : 4;
     ws_cfg_den = aspect_den > 0 ? aspect_den : 3;
     ws_mode    = mode;

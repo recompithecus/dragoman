@@ -3407,10 +3407,14 @@ static GLuint wide_fbo_for(int base_x) {
 static void glb_wide_configure(int wide_w, int offset, int native_w) {
     if (!s_raster_ok) return;
     double t0 = cw_ms(); s_cw_wide_cfgs++;
+    flush_flat_batch();
     flush_tex_batch();   /* a queued batch's wide mirror targets the CURRENT surfaces */
     if (wide_w <= 0) { wide_free_all(); g_wide_w = 0; g_wide_off = 0; g_wide_native_w = 0; s_cw_wide_ms += cw_ms() - t0; return; }
     const int my = psx_mod_widescreen_y_margin();
-    if (wide_w != g_wide_w || my != g_wide_margin_y) wide_free_all();
+    if (wide_w != g_wide_w || my != g_wide_margin_y) {
+        wide_free_all();
+        gl_renderer_invalidate_present();
+    }
     g_wide_margin_y = my;
     g_wide_w = wide_w;
     g_wide_off = offset;

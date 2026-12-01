@@ -6960,9 +6960,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
     /* Mod hooks. Run after all normal input sampling. */
     mod_call_frame_hooks();
 
-    /* Resize-driven mode updates the pending aspect during BIOS boot too, but
-     * the actual wide compositor remains disengaged until game entry. */
-    update_adaptive_widescreen();
+    if (!g_ws_drawable_hor_plus) update_adaptive_widescreen();
 
     /* Depth24 GP1(07h) retarget (MotK intro→crawl): keep the prior Swap for a
      * few vblanks so stale trailing VRAM never flashes on the right edge.
@@ -7510,6 +7508,9 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
 
 static void sdl_vblank_present(void) {
     NetplayVblankEpilogue ep = sdl_vblank_present_body();
+    // Retire the completed picture before replacing its sidecars. The next
+    // guest frame builds its ordering table against the new budget.
+    if (g_ws_drawable_hor_plus) update_adaptive_widescreen();
     /* Selfcheck span-end rewind: after present-body C++ RAII, before any
      * further guest progress. Longjmps on success — keeps every resim load
      * on the same VBlank boundary (BB fast-poll tails forked #2 vs #3). */
