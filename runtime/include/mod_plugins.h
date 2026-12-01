@@ -88,6 +88,9 @@ void psx_mod_widescreen_set_world(int in_world);
 void psx_mod_widescreen_set_anchor(int anchor);
 void psx_mod_widescreen_set_window(int left_px, int void_left, int void_right);
 /* Total native-wide extra width in px (0 at 4:3) — the reveal budget. */
+/* Drawable camera: target left reveal and measured adjoining map, in native
+ * pixels. Report during world tile setup, before the draw list is submitted. */
+void psx_mod_widescreen_slide(int left_px, int map_left, int map_right);
 int32_t psx_mod_widescreen_extra(void);
 
 /*

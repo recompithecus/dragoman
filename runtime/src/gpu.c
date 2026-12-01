@@ -564,8 +564,39 @@ void gpu_ws_set_nw_anchor_gate(int gate) {
     ws_nw_sync_target();
 }
 int gpu_ws_get_nw_anchor(void) { return ws_nw_anchor_eff(); }
+/* The drawable camera shares Smart's slew limit, but uses the current split
+ * for tiles and actors. Fixed-size Smart deliberately retains its old policy. */
+static int ws_slide_left, ws_slide_valid;
+static int ws_slide_map_left, ws_slide_map_right;
+static uint32_t ws_slide_frame;
+static int ws_slide_recent(void) {
+    return ws_slide_valid && ws_nw_anchor_world &&
+           (uint32_t)s_frame_count - ws_slide_frame <= 1u;
+}
+static int ws_slide_clamp_left(int extra) {
+    return ws_slide_left < extra ? ws_slide_left : extra;
+}
+void psx_mod_widescreen_slide(int left_px, int map_left, int map_right) {
+    const uint32_t frame = (uint32_t)s_frame_count;
+    const int extra = ws_nw_extra();
+    if (extra <= 0 || left_px < 0 || left_px > extra) return;
+    ws_slide_map_left = map_left;
+    ws_slide_map_right = map_right;
+    if (ws_slide_valid && frame == ws_slide_frame) return;
+    int delta = left_px - ws_slide_left;
+    if (!ws_slide_valid || frame - ws_slide_frame >= 10u)
+        ws_slide_left = left_px;
+    else if (delta > WS_NW_DYN_SLEW) ws_slide_left += WS_NW_DYN_SLEW;
+    else if (delta < -WS_NW_DYN_SLEW) ws_slide_left -= WS_NW_DYN_SLEW;
+    else ws_slide_left = left_px;
+    ws_slide_frame = frame;
+    ws_slide_valid = 1;
+    ws_nw_sync_target();
+}
+
 /* PRESENTED split: how much of the EXTRA the compositor shows on the left. */
 static int ws_nw_split_left(int off) {
+    if (ws_slide_recent()) return ws_slide_clamp_left(2 * off + ws_nw_trailing_column());
     const int a = ws_nw_anchor_eff();
     if (a == 1) return 0;
     if (a == 2) return 2 * off;
@@ -586,11 +617,20 @@ static int ws_nw_logic_right(int off) {
     return a == 2 ? 0 : (a == 0 ? off : 2 * off) + ws_nw_trailing_column();
 }
 /* Per-side PRESENTED reveal in screen px while native-wide is ACTIVE (0 otherwise). */
-static int ws_nw_left(void)  { return ws_nw_split_left(ws_nw_offset()); }
+static int ws_nw_left(void)  { return ws_native_wide_active() ? ws_nw_split_left(ws_nw_offset()) : 0; }
 static int ws_nw_right(void) { return ws_nw_extra() - ws_nw_left(); }
 /* LOGIC margins for the CONFIGURED viewport (pre-classification setup paths). */
-static int ws_nw_configured_left(void)  { return ws_nw_logic_left(ws_nw_configured_offset()); }
-static int ws_nw_configured_right(void) { return ws_native_wide_configured() ? ws_nw_logic_right(ws_nw_configured_offset()) : 0; }
+static int ws_nw_configured_left(void) {
+    if (ws_native_wide_configured() && ws_slide_recent())
+        return ws_slide_clamp_left(2 * ws_nw_configured_offset() + ws_nw_trailing_column());
+    return ws_nw_logic_left(ws_nw_configured_offset());
+}
+static int ws_nw_configured_right(void) {
+    if (!ws_native_wide_configured()) return 0;
+    const int off = ws_nw_configured_offset();
+    if (ws_slide_recent()) return 2 * off + ws_nw_trailing_column() - ws_nw_configured_left();
+    return ws_nw_logic_right(off);
+}
 
 /* Per-side X cull margin in screen/world units (the game's draw classifier
  * works in objX-camX where 1 unit ~= 1 native-4:3 screen pixel). The squash
@@ -1295,8 +1335,8 @@ static int ws_bg2d_side_cols(int off) {
     return (off + 15) / 16;             /* ceil to whole tile columns */
 }
 /* Extra tile columns on each side (the per-side reveal, ceil'd to tiles). */
-static int ws_bg2d_left_cols(void)  { return ws_bg2d_side_cols(ws_nw_logic_left(ws_nw_offset())); }
-static int ws_bg2d_right_cols(void) { return ws_bg2d_side_cols(ws_native_wide_active() ? ws_nw_logic_right(ws_nw_offset()) : 0); }
+static int ws_bg2d_left_cols(void)  { return ws_bg2d_side_cols(ws_slide_recent() ? ws_nw_left() : ws_nw_logic_left(ws_nw_offset())); }
+static int ws_bg2d_right_cols(void) { return ws_bg2d_side_cols(ws_slide_recent() ? ws_nw_right() : ws_native_wide_active() ? ws_nw_logic_right(ws_nw_offset()) : 0); }
 /* Column count: base + both-side reveal. */
 static void mmx6_bg_refill_tick(void);   /* defined below (ring-freshness fix) */
 int psx_ws_bg2d_cols(int base) {
@@ -2333,8 +2373,13 @@ static int32_t ws_nw_hud_shift(int32_t x, int32_t w) {
         extern void gl_renderer_mask_void_before_hud(int y, int h);
         ws_void_frame = (uint32_t)s_frame_count;
         ws_void_band = draw_area_top;
-        gl_renderer_mask_void_before_hud((int)draw_area_top,
-                                         (int)(draw_area_bottom - draw_area_top + 1));
+        if (ws_slide_recent()) {
+            extern void gl_renderer_mask_window_void(int y, int h, int left, int right);
+            gl_renderer_mask_window_void((int)draw_area_top,
+                (int)(draw_area_bottom - draw_area_top + 1),
+                ws_nw_left() - ws_slide_map_left, ws_nw_right() - ws_slide_map_right);
+        } else gl_renderer_mask_void_before_hud((int)draw_area_top,
+                                               (int)(draw_area_bottom - draw_area_top + 1));
     }
     if (!ws_nw_hud_picture_edges || (!in_hud && !ws_nw_hud_corners)) return 0;
     /* Sprite-tag titles (anchor configured): HUD ≡ UNTAGGED rect-family prims
@@ -4999,6 +5044,10 @@ static void gp0_execute_command(void) {
     /* Native-wide anchor gate: settle the effective anchor before anything
      * is rasterised (a flip only ever lands between frames' primitives). */
     if (opcode >= 0x02 && opcode <= 0x7F) ws_nw_anchor_refresh();
+    if (ws_slide_valid && opcode >= 0x20 && opcode <= 0x7F && ws_draw_vertical_band()) {
+        extern void gl_renderer_record_window_band(int y);
+        gl_renderer_record_window_band((int)draw_area_top);
+    }
 
     /* Categorize for diagnostics */
     if (opcode <= 0x01) gp0_nop_count++;

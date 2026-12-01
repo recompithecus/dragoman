@@ -521,6 +521,7 @@ static int    s_wide_base[WIDE_MAX_SURF];    /* base_x per surface (-1 = free) *
 /* Vert+ uses distinct FBOs keyed by (display x, display y). Guest VRAM
  * stays 1024x512. Non-Vert+ keeps the original X-only key and full VRAM Y. */
 static int g_wide_top, g_wide_extra_y, g_wide_cur_y;
+static int s_window_band_left[2] = {-1, -1};
 static uint32_t s_wide_clear_frame[WIDE_MAX_SURF];
 static GLint s_geo_uYoff, s_geo_uYhalf, s_tex_uYoff, s_tex_uYhalf;
 extern int psx_mod_widescreen_y_margin(void);
@@ -3454,6 +3455,7 @@ static void glb_wide_configure(int wide_w, int offset, int native_w) {
     const int extra_y = my + psx_mod_widescreen_y_margin_bottom();
     if (wide_w != g_wide_w || extra_y != g_wide_extra_y) {
         wide_free_all();
+        s_window_band_left[0] = s_window_band_left[1] = -1;
         gl_renderer_invalidate_present();
     }
     g_wide_top = my;
@@ -4926,6 +4928,8 @@ static void wide_blit_center(GLuint wide_fbo, int base_x, int disp_y, int disp_h
     int native_w = g_wide_native_w;
     if (native_w <= 0) return;
     int S = s_scale;
+    const int recorded = (disp_y == 0 || disp_y == 240) ? s_window_band_left[disp_y != 0] : -1;
+    const int left = recorded >= 0 ? recorded : g_wide_off;
     if (g_wide_extra_y) {
         p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, s_hr_fbo);
         p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, wide_fbo);
@@ -4933,8 +4937,8 @@ static void wide_blit_center(GLuint wide_fbo, int base_x, int disp_y, int disp_h
         // With integer fill, both axes can grow together. The canonical band
         // starts after the left reveal, not at the sidecar's left edge.
         p_glBlitFramebuffer(base_x * S, disp_y * S, (base_x + native_w) * S,
-                            (disp_y + disp_h) * S, g_wide_off * S, g_wide_top * S,
-                            (g_wide_off + native_w) * S, (g_wide_top + disp_h) * S,
+                            (disp_y + disp_h) * S, left * S, g_wide_top * S,
+                            (left + native_w) * S, (g_wide_top + disp_h) * S,
                             GL_COLOR_BUFFER_BIT, GL_NEAREST);
         p_glBindFramebuffer(PSXGL_FRAMEBUFFER, 0);
         return;
@@ -4951,10 +4955,12 @@ static void wide_blit_center(GLuint wide_fbo, int base_x, int disp_y, int disp_h
     p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, s_hr_fbo);
     p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, wide_fbo);
     glDisable(GL_SCISSOR_TEST);
-    p_glBlitFramebuffer(base_x * S, 0,
-                        (base_x + native_w) * S, VRAM_H * S,
-                        g_wide_off * S, 0,
-                        (g_wide_off + native_w) * S, VRAM_H * S,
+    const int y0 = recorded >= 0 ? disp_y : 0;
+    const int y1 = recorded >= 0 ? disp_y + disp_h : VRAM_H;
+    p_glBlitFramebuffer(base_x * S, y0 * S,
+                        (base_x + native_w) * S, y1 * S,
+                        left * S, y0 * S,
+                        (left + native_w) * S, y1 * S,
                         GL_COLOR_BUFFER_BIT, GL_NEAREST);
     p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, 0);
     p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, 0);
@@ -5050,6 +5056,30 @@ static void wide_blit_border(GLuint wide_fbo, int disp_y, int disp_h, int linear
                             GL_COLOR_BUFFER_BIT, filt);
     p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, 0);
     p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, 0);
+}
+
+void gl_renderer_record_window_band(int y) {
+    if (g_wide_cur && (y == 0 || y == 240)) s_window_band_left[y != 0] = g_wide_off;
+}
+
+void gl_renderer_mask_window_void(int y, int h, int left, int right) {
+    if (!g_wide_cur || (left <= 0 && right <= 0)) return;
+    flush_flat_batch();
+    flush_tex_batch();
+    if (g_wide_extra_y) { y = 0; h = wide_height(); }
+    p_glBindFramebuffer(PSXGL_FRAMEBUFFER, g_wide_cur);
+    glEnable(GL_SCISSOR_TEST);
+    glClearColor(0, 0, 0, 0);
+    if (left > 0) {
+        glScissor(0, y * s_scale, left * s_scale, h * s_scale);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    if (right > 0) {
+        glScissor((g_wide_w - right) * s_scale, y * s_scale, right * s_scale, h * s_scale);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    glDisable(GL_SCISSOR_TEST);
+    p_glBindFramebuffer(PSXGL_FRAMEBUFFER, 0);
 }
 
 void gl_renderer_mask_void_before_hud(int y, int h) {
