@@ -518,6 +518,15 @@ static GLuint s_wide_rb[WIDE_MAX_SURF];      /* depth-stencil RB per surface (ma
                                               * collapsed to 12fps); with the RB
                                               * attached the pass costs ~2us. */
 static int    s_wide_base[WIDE_MAX_SURF];    /* base_x per surface (-1 = free) */
+/* Vert+ uses distinct FBOs keyed by (display x, display y). Guest VRAM
+ * stays 1024x512. Non-Vert+ keeps the original X-only key and full VRAM Y. */
+static int g_wide_margin_y, g_wide_cur_y;
+static uint32_t s_wide_clear_frame[WIDE_MAX_SURF];
+static GLint s_geo_uYoff, s_geo_uYhalf, s_tex_uYoff, s_tex_uYhalf;
+extern int psx_mod_widescreen_y_margin(void);
+extern int gpu_ws_uses_early_void(void);
+static int wide_height(void) { return g_wide_margin_y ? 240 + 2 * g_wide_margin_y : VRAM_H; }
+static int wide_key(int x, int y) { return x + (g_wide_margin_y ? y * VRAM_W : 0); }
 static int    g_wide_w        = 0;           /* wide width (native px); 0 = disabled */
 static int    g_wide_off      = 0;           /* LEFT reveal / x-translation (native px) */
 static int    g_wide_native_w = 0;           /* canonical framebuffer width (native px) */
@@ -924,6 +933,7 @@ static const char *GEO_VS =
     "layout(location=1) in vec4 a_col;\n"
     "uniform float u_shift;\n"
     "uniform float u_xoff;   /* native-wide x translation (px); 0 canonical */\n"
+    "uniform float u_yoff, u_yhalf;\n"
     "uniform float u_xhalf;  /* x clip half-extent (px); 512 canonical */\n"
     "uniform float u_xscale; /* native-wide 2D-backdrop x-stretch; 1 canonical */\n"
     "uniform float u_xcenter;/* stretch centre in VRAM px; 0 canonical */\n"
@@ -935,7 +945,7 @@ static const char *GEO_VS =
     "    float l = u_xcenter - h, r = u_xcenter + h;\n"
     "    if (xb < l) xb = l + (xb-l)*s; else if (xb > r) xb = r + (xb-r)*s;\n"
     "  } else xb = (xb - u_xcenter)*u_xscale + u_xcenter;\n"
-    "  gl_Position = vec4((xb+u_shift+u_xoff)/u_xhalf - 1.0, (a_pos.y+u_shift)/256.0 - 1.0, 0.0, 1.0); }\n";
+    "  gl_Position = vec4((xb+u_shift+u_xoff)/u_xhalf - 1.0, (a_pos.y+u_shift+u_yoff)/u_yhalf - 1.0, 0.0, 1.0); }\n";
 static const char *GEO_FS =
     "#version 330\n"
     "noperspective in vec4 v_col; out vec4 frag;\n"
@@ -970,6 +980,7 @@ static const char *TEX_VS =
     "layout(location=13) in vec3 a_rep_off;   /* texture-pack: palette fade offset (0..1 units) */\n"
     "uniform float u_shift;\n"
     "uniform float u_xoff;   /* native-wide x translation (px); 0 canonical */\n"
+    "uniform float u_yoff, u_yhalf;\n"
     "uniform float u_xhalf;  /* x clip half-extent (px); 512 canonical */\n"
     "uniform float u_xscale; /* native-wide 2D-backdrop x-stretch; 1 canonical */\n"
     "uniform float u_xcenter;/* stretch centre in VRAM px; 0 canonical */\n"
@@ -999,7 +1010,7 @@ static const char *TEX_VS =
     "   * the rasterizer interpolates the smooth varying hyperbolically. With\n"
     "   * a_q == 0 (feature off) w is exactly 1.0 and this is the old expression. */\n"
     "  float w = (a_q > 0.0) ? (1.0 / a_q) : 1.0;\n"
-    "  vec2 ndc = vec2((xb+u_shift+u_xoff)/u_xhalf - 1.0, (a_pos.y+u_shift)/256.0 - 1.0);\n"
+    "  vec2 ndc = vec2((xb+u_shift+u_xoff)/u_xhalf - 1.0, (a_pos.y+u_shift+u_yoff)/u_yhalf - 1.0);\n"
     "  gl_Position = vec4(ndc * w, 0.0, w); }\n";
 static const char *TEX_FS =
     "#version 330\n"
@@ -1419,7 +1430,7 @@ static void rebuild_mask_stencils(void) {
     rebuild_target_stencil(s_hr_fbo, hw, hh);
     for (int i = 0; i < WIDE_MAX_SURF; i++) {
         if (s_wide_fbo[i])
-            rebuild_target_stencil(s_wide_fbo[i], g_wide_w * s_scale, hh);
+            rebuild_target_stencil(s_wide_fbo[i], g_wide_w * s_scale, wide_height() * s_scale);
     }
     s_stencil_valid = 1;
 }
@@ -1550,12 +1561,18 @@ static void mark_prim_dirty(const int *xs, const int *ys, int n, int textured) {
  * boundary (MMX6: draw area alternates y=0/y=240, both bands in ONE wide
  * surface) bleed into the OTHER band's rows — presented one frame later as
  * top/bottom edge flicker (16:9 GL only). */
-static void wide_target_begin(int dx, GLint uXoff, GLint uXhalf) {
+static void wide_set_y_projection(GLint off, GLint half, int enabled) {
+    p_glUniform1f(off, enabled && g_wide_margin_y ? (float)(g_wide_margin_y - g_wide_cur_y) : 0.f);
+    p_glUniform1f(half, enabled ? wide_height() * 0.5f : 256.f);
+}
+static void wide_target_begin(int dx, GLint uXoff, GLint uXhalf, GLint uYoff, GLint uYhalf) {
     if (s_ws_ablate != 3)   /* ablate 3: no FBO rebind (draws land in hr — perf probe) */
         p_glBindFramebuffer(PSXGL_FRAMEBUFFER, g_wide_cur);
-    glViewport(0, 0, g_wide_w * s_scale, VRAM_H * s_scale);
+    glViewport(0, 0, g_wide_w * s_scale, wide_height() * s_scale);
     glEnable(GL_SCISSOR_TEST);
-    {
+    if (g_wide_margin_y)
+        glScissor(0, 0, g_wide_w * s_scale, wide_height() * s_scale);
+    else {
         int sy = s_area_y1, sh = s_area_y2 - s_area_y1 + 1;
         if (sy < 0) { sh += sy; sy = 0; }
         if (sy + sh > VRAM_H) sh = VRAM_H - sy;
@@ -1564,8 +1581,10 @@ static void wide_target_begin(int dx, GLint uXoff, GLint uXhalf) {
     }
     p_glUniform1f(uXoff, (float)dx);
     p_glUniform1f(uXhalf, (float)g_wide_w / 2.0f);
+    wide_set_y_projection(uYoff, uYhalf, 1);
 }
-static void wide_target_end(GLint uXoff, GLint uXhalf) {
+static void wide_target_end(GLint uXoff, GLint uXhalf, GLint uYoff, GLint uYhalf) {
+    wide_set_y_projection(uYoff, uYhalf, 0);
     p_glUniform1f(uXoff, 0.0f);
     p_glUniform1f(uXhalf, 512.0f);
     if (s_ws_ablate != 3)
@@ -1620,7 +1639,7 @@ static void wide_blit_center(GLuint wide_fbo, int base_x, int disp_y, int disp_h
 /* True if [lo,hi] (canonical draw-x) lies strictly inside the 4:3 frame, so the
  * prim adds nothing to either reveal margin and its mirror can be skipped. */
 static int mirror_x_center_only(int lo, int hi) {
-    if (!s_wide_fast) return 0;
+    if (!s_wide_fast || g_wide_margin_y) return 0;
     int base = g_wide_cur_base, native_w = g_wide_native_w;
     if (native_w <= 0) return 0;
     return (lo >= base) && (hi < base + native_w);
@@ -1814,11 +1833,11 @@ static void flush_tex_batch(void) {
         int dx = wide_dx();
         s_bd_gate = s_tb_gate;              /* this batch is uniform-gate (flushed on change) */
         gl_perf_mirror_begin();
-        wide_target_begin(dx, s_tex_uXoff, s_tex_uXhalf);
+        wide_target_begin(dx, s_tex_uXoff, s_tex_uXhalf, s_tex_uYoff, s_tex_uYhalf);
         wide_set_bd_scale(s_tex_uXscale, s_tex_uXcenter);
         if (s_ws_ablate != 2) tex_batch_draw_passes(nverts, semi);
         wide_clear_bd_scale(s_tex_uXscale, s_tex_uXcenter);
-        wide_target_end(s_tex_uXoff, s_tex_uXhalf);
+        wide_target_end(s_tex_uXoff, s_tex_uXhalf, s_tex_uYoff, s_tex_uYhalf);
         gl_perf_mirror_end();
     }
     hr_end();
@@ -1866,11 +1885,11 @@ static void flush_flat_batch(void) {
         /* Batch may span many prims; use stretch gate off (flat dots/UI). */
         s_bd_gate = 0;
         gl_perf_mirror_begin();
-        wide_target_begin(dx, s_geo_uXoff, s_geo_uXhalf);
+        wide_target_begin(dx, s_geo_uXoff, s_geo_uXhalf, s_geo_uYoff, s_geo_uYhalf);
         wide_set_bd_scale(s_geo_uXscale, s_geo_uXcenter);
         if (s_ws_ablate != 2) glDrawArrays(GL_TRIANGLES, 0, nverts);
         wide_clear_bd_scale(s_geo_uXscale, s_geo_uXcenter);
-        wide_target_end(s_geo_uXoff, s_geo_uXhalf);
+        wide_target_end(s_geo_uXoff, s_geo_uXhalf, s_geo_uYoff, s_geo_uYhalf);
         gl_perf_mirror_end();
     }
     hr_end();
@@ -1914,11 +1933,11 @@ static void gpu_geometry(GLenum mode, const int *xs, const int *ys,
             int dx = wide_dx();
             s_bd_gate = bd_prim_gate(xs, n, 0);
             gl_perf_mirror_begin();
-            wide_target_begin(dx, s_geo_uXoff, s_geo_uXhalf);
+            wide_target_begin(dx, s_geo_uXoff, s_geo_uXhalf, s_geo_uYoff, s_geo_uYhalf);
             wide_set_bd_scale(s_geo_uXscale, s_geo_uXcenter);
             if (s_ws_ablate != 2) glDrawArrays(mode, 0, n);
             wide_clear_bd_scale(s_geo_uXscale, s_geo_uXcenter);
-            wide_target_end(s_geo_uXoff, s_geo_uXhalf);
+            wide_target_end(s_geo_uXoff, s_geo_uXhalf, s_geo_uYoff, s_geo_uYhalf);
             gl_perf_mirror_end();
         }
         hr_end();
@@ -2189,20 +2208,22 @@ static void wide_flat_rect_direct(int wx, int y, int ww, int h, uint16_t c, int 
     /* Wide target: positions already wide-space so u_xoff = 0; full-width
      * scissor; u_xhalf = g_wide_w/2. */
     p_glBindFramebuffer(PSXGL_FRAMEBUFFER, g_wide_cur);
-    glViewport(0, 0, g_wide_w * s_scale, VRAM_H * s_scale);
+    glViewport(0, 0, g_wide_w * s_scale, wide_height() * s_scale);
     glEnable(GL_SCISSOR_TEST);
-    glScissor(0, 0, g_wide_w * s_scale, VRAM_H * s_scale);  /* full surface (rt_wide) */
+    glScissor(0, 0, g_wide_w * s_scale, wide_height() * s_scale);  /* full surface (rt_wide) */
     if (semi >= 0) apply_psx_blend(semi); else glDisable(GL_BLEND);
     mask_stencil(s_mask_set);
     p_glUseProgram(s_geo_prog);
     p_glUniform1f(s_geo_uXoff, 0.0f);
     p_glUniform1f(s_geo_uXhalf, (float)g_wide_w / 2.0f);
+    wide_set_y_projection(s_geo_uYoff, s_geo_uYhalf, 1);
     p_glBindVertexArray(s_geo_vao);
     p_glBindBuffer(PSXGL_ARRAY_BUFFER, s_geo_vbo);
     p_glBufferData(PSXGL_ARRAY_BUFFER, sizeof verts, verts, PSXGL_STREAM_DRAW);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     p_glUniform1f(s_geo_uXoff, 0.0f);
     p_glUniform1f(s_geo_uXhalf, 512.0f);
+    wide_set_y_projection(s_geo_uYoff, s_geo_uYhalf, 0);
     p_glBindFramebuffer(PSXGL_FRAMEBUFFER, s_hr_fbo);
 }
 
@@ -2806,8 +2827,12 @@ static int init_gpu_raster(void) {
     s_uStencilSrc = p_glGetUniformLocation(s_stencil_prog, "u_src");
     s_geo_uXoff  = p_glGetUniformLocation(s_geo_prog, "u_xoff");
     s_geo_uXhalf = p_glGetUniformLocation(s_geo_prog, "u_xhalf");
+    s_geo_uYoff = p_glGetUniformLocation(s_geo_prog, "u_yoff");
+    s_geo_uYhalf = p_glGetUniformLocation(s_geo_prog, "u_yhalf");
     s_tex_uXoff  = p_glGetUniformLocation(s_tex_prog, "u_xoff");
     s_tex_uXhalf = p_glGetUniformLocation(s_tex_prog, "u_xhalf");
+    s_tex_uYoff = p_glGetUniformLocation(s_tex_prog, "u_yoff");
+    s_tex_uYhalf = p_glGetUniformLocation(s_tex_prog, "u_yhalf");
     s_geo_uXscale  = p_glGetUniformLocation(s_geo_prog, "u_xscale");
     s_geo_uXcenter = p_glGetUniformLocation(s_geo_prog, "u_xcenter");
     s_tex_uXscale  = p_glGetUniformLocation(s_tex_prog, "u_xscale");
@@ -2836,10 +2861,12 @@ static int init_gpu_raster(void) {
          * restore these defaults. */
         p_glUniform1f(s_geo_uXoff, 0.0f);
         p_glUniform1f(s_geo_uXhalf, 512.0f);
+        wide_set_y_projection(s_geo_uYoff, s_geo_uYhalf, 0);
         p_glUseProgram(s_tex_prog);
         p_glUniform1f(p_glGetUniformLocation(s_tex_prog, "u_shift"), shift);
         p_glUniform1f(s_tex_uXoff, 0.0f);
         p_glUniform1f(s_tex_uXhalf, 512.0f);
+        wide_set_y_projection(s_tex_uYoff, s_tex_uYhalf, 0);
         p_glUseProgram(s_blit_prog);
         p_glUniform1f(p_glGetUniformLocation(s_blit_prog, "u_shift"), shift);
         p_glUseProgram(0);
@@ -3343,7 +3370,8 @@ static GLuint wide_fbo_for(int base_x) {
         if (s_wide_fbo[i] && s_wide_base[i] == base_x) return s_wide_fbo[i];
     for (int i = 0; i < WIDE_MAX_SURF; i++) {
         if (!s_wide_fbo[i]) {
-            int w = g_wide_w * s_scale, h = VRAM_H * s_scale;
+            int w = g_wide_w * s_scale, h = wide_height() * s_scale;
+            s_wide_clear_frame[i] = (uint32_t)-1;
             s_cw_fbo_creates++;
             s_wide_tex[i] = make_tex(GL_RGBA8, w, h, GL_RGBA, GL_UNSIGNED_BYTE);
             /* Depth-stencil RB, same as the hr FBO: the stencil carries the
@@ -3381,7 +3409,9 @@ static void glb_wide_configure(int wide_w, int offset, int native_w) {
     double t0 = cw_ms(); s_cw_wide_cfgs++;
     flush_tex_batch();   /* a queued batch's wide mirror targets the CURRENT surfaces */
     if (wide_w <= 0) { wide_free_all(); g_wide_w = 0; g_wide_off = 0; g_wide_native_w = 0; s_cw_wide_ms += cw_ms() - t0; return; }
-    if (wide_w != g_wide_w) wide_free_all();
+    const int my = psx_mod_widescreen_y_margin();
+    if (wide_w != g_wide_w || my != g_wide_margin_y) wide_free_all();
+    g_wide_margin_y = my;
     g_wide_w = wide_w;
     g_wide_off = offset;
     g_wide_native_w = native_w;
@@ -3393,7 +3423,13 @@ static void glb_wide_set_target(int base_x) {
     if (!s_raster_ok) { g_wide_cur = 0; return; }
     double t0 = cw_ms(); s_cw_wide_sets++;
     flush_tex_batch();   /* drain into the OLD target before switching */
-    g_wide_cur = wide_fbo_for(base_x);
+    if (g_wide_margin_y && (base_x != 0 || s_area_x2 != 319 ||
+            (s_area_y1 != 0 && s_area_y1 != 240) || s_area_y2 != s_area_y1 + 239)) {
+        g_wide_cur = 0;
+        return;
+    }
+    g_wide_cur_y = s_area_y1;
+    g_wide_cur = wide_fbo_for(wide_key(base_x, g_wide_cur_y));
     g_wide_cur_base = base_x;
     s_cw_wide_ms += cw_ms() - t0;
 }
@@ -3408,6 +3444,7 @@ static void glb_wide_clear(int base_x, int y, int h, uint16_t color) {
     if (!s_raster_ok || s_ws_ablate == 1) return;
     double t0 = cw_ms(); s_cw_wide_clears++;
     flush_tex_batch();
+    if (g_wide_margin_y) return; /* parity sidecar clears in begin_vertical_frame */
     GLuint fbo = wide_fbo_for(base_x);
     if (!fbo) { s_cw_wide_ms += cw_ms() - t0; return; }
     gl_perf_mirror_begin();
@@ -3436,6 +3473,25 @@ static void glb_wide_clear(int base_x, int y, int h, uint16_t color) {
 
 /* Clear only the two synthetic reveal strips, preserving the centred canonical
  * framebuffer. This is an opt-in transition cleanup driven by gpu.c. */
+void gl_renderer_begin_vertical_frame(uint32_t frame) {
+    if (!g_wide_cur || !g_wide_margin_y) return;
+    for (int i = 0; i < WIDE_MAX_SURF; ++i) {
+        if (s_wide_fbo[i] != g_wide_cur) continue;
+        if (s_wide_clear_frame[i] == frame) return;
+        s_wide_clear_frame[i] = frame;
+        flush_flat_batch();
+        flush_tex_batch();
+        p_glBindFramebuffer(PSXGL_FRAMEBUFFER, g_wide_cur);
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0, 0, 0, 0);
+        glClearStencil(0);
+        glStencilMask(0xFF);
+        glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+        p_glBindFramebuffer(PSXGL_FRAMEBUFFER, 0);
+        return;
+    }
+}
+
 static void glb_wide_clear_margins(int base_x, int y, int h, uint16_t color, int sides) {
     if (!s_raster_ok || s_ws_ablate == 1 ||
         (wide_left_margin() <= 0 && wide_right_margin() <= 0)) return;
@@ -4791,10 +4847,21 @@ void gl_renderer_present_vram(int disp_x, int disp_y, int w, int h, int linear,
  * x-translated by the reveal offset. No-op when s_wide_fast is off (then the
  * mirror drew the full surface, as before). Shared by both present paths. */
 static void wide_blit_center(GLuint wide_fbo, int base_x, int disp_y, int disp_h) {
-    if (!s_wide_fast || g_wide_w <= 0) return;
+    if ((!s_wide_fast && !g_wide_margin_y) || g_wide_w <= 0) return;
     int native_w = g_wide_native_w;
     if (native_w <= 0) return;
     int S = s_scale;
+    if (g_wide_margin_y) {
+        p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, s_hr_fbo);
+        p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, wide_fbo);
+        glDisable(GL_SCISSOR_TEST);
+        p_glBlitFramebuffer(base_x * S, disp_y * S, (base_x + native_w) * S,
+                            (disp_y + disp_h) * S, 0, g_wide_margin_y * S,
+                            native_w * S, (g_wide_margin_y + disp_h) * S,
+                            GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        p_glBindFramebuffer(PSXGL_FRAMEBUFFER, 0);
+        return;
+    }
     (void)disp_y; (void)disp_h;
     /* Copy the canonical framebuffer column into the wide surface CENTRE over the
      * FULL VRAM height, not just the current display band [disp_y, disp_y+disp_h].
@@ -4908,6 +4975,13 @@ static void wide_blit_border(GLuint wide_fbo, int disp_y, int disp_h, int linear
     p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, 0);
 }
 
+void gl_renderer_mask_void_before_hud(int y, int h) {
+    if (!g_wide_cur || g_wide_margin_y) return;
+    flush_flat_batch();
+    flush_tex_batch();
+    wide_blit_border(g_wide_cur, y, h, 0);
+}
+
 /* GPU-direct native-wide present: blit the displayed buffer's wide FBO straight
  * to the window (no glReadPixels / glFinish CPU round-trip). The wide surface is
  * g_wide_w wide × VRAM_H tall (at scale S); present its [0,g_wide_w] × [disp_y,
@@ -4918,14 +4992,14 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
     if (!s_ctx || !s_raster_ok || g_wide_w <= 0) return 0;
     GLuint fbo = 0, tex = 0;
     for (int i = 0; i < WIDE_MAX_SURF; i++)
-        if (s_wide_fbo[i] && s_wide_base[i] == disp_x) {
+        if (s_wide_fbo[i] && s_wide_base[i] == wide_key(disp_x, disp_y)) {
             fbo = s_wide_fbo[i]; tex = s_wide_tex[i]; break;
         }
     if (!fbo) return 0;
     flush_flat_batch();
     flush_tex_batch();
     flush_cpu_upload();
-    if (s_force_present_remaining <= 0 &&
+    if (!g_wide_margin_y && s_force_present_remaining <= 0 &&
         s_last_present_path == GL_PRES_WIDE &&
         s_last_dx == disp_x && s_last_dy == disp_y &&
         s_last_dw == g_wide_w && s_last_dh == disp_h &&
@@ -4941,7 +5015,7 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
     int lx, ly, lw, lh;
     letterbox_rect(ww, wh, &lx, &ly, &lw, &lh);
     wide_blit_center(fbo, disp_x, disp_y, disp_h);   /* fast-path: authoritative centre */
-    wide_blit_border(fbo, disp_y, disp_h, linear);   /* void borders over the map-less columns */
+    if (!gpu_ws_uses_early_void()) wide_blit_border(fbo, disp_y, disp_h, linear);   /* void borders over the map-less columns */
 
     p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, 0);
     glDisable(GL_SCISSOR_TEST);
@@ -4949,10 +5023,12 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
     if (lx != 0 || ly != 0 || lw != ww || lh != wh) {
         glClearColor(0.f, 0.f, 0.f, 1.f); glClear(GL_COLOR_BUFFER_BIT);
     }
-    int interp_pair = interp_capture(fbo, 0, disp_y, g_wide_w, disp_h,
+    const int src_y = g_wide_margin_y ? 0 : disp_y;
+    const int src_h = g_wide_margin_y ? wide_height() : disp_h;
+    int interp_pair = interp_capture(fbo, 0, src_y, g_wide_w, src_h,
                                      linear, 0, GL_PRES_WIDE);
     if (interp_pair) {
-        hold_capture_native_fbo(fbo, 0, disp_y, g_wide_w, disp_h, 0, linear);
+        hold_capture_native_fbo(fbo, 0, src_y, g_wide_w, src_h, 0, linear);
         gl_perf_present_exit(1);
         present_dirty_rect(0, disp_y, VRAM_W - 1, disp_y + disp_h - 1, 0);
         present_force_consumed();
@@ -4961,10 +5037,10 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
         s_last_dw = g_wide_w; s_last_dh = disp_h;
         return 1;
     }
-    present_target_quad(tex, g_wide_w, VRAM_H,
-                        0, disp_y, g_wide_w, disp_h, linear, lx, ly, lw, lh, 1,
-                        g_wide_w, disp_h);
-    pres_record(GL_PRES_WIDE, disp_x, disp_y, g_wide_w, disp_h, lx, ly, lw, lh);
+    present_target_quad(tex, g_wide_w, wide_height(),
+                        0, src_y, g_wide_w, src_h, linear, lx, ly, lw, lh, 1,
+                        g_wide_w, src_h);
+    pres_record(GL_PRES_WIDE, disp_x, src_y, g_wide_w, src_h, lx, ly, lw, lh);
     hold_capture_drawable();
     latency_ring_mark(LAT_SWAP_BEGIN);
     gl_swap_with_osd();

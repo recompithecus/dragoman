@@ -357,6 +357,22 @@ static int ws_nw_offset(void) {
 }
 int ws_nw_extra(void) { return 2 * ws_nw_offset(); }
 
+/* Opt-in: 320x240 guest bands remain canonical. GL alone owns the sidecar. */
+static int ws_vertical_margin;
+static int ws_early_void;
+static uint32_t ws_void_frame = (uint32_t)-1;
+static uint32_t draw_area_left, draw_area_top;
+static uint32_t draw_area_right, draw_area_bottom;
+static uint32_t ws_void_band = (uint32_t)-1;
+void gpu_ws_set_vertical_margin(int margin) { ws_vertical_margin = margin; }
+void gpu_ws_set_early_void(void) { ws_early_void = 1; }
+int gpu_ws_uses_early_void(void) { return ws_early_void; }
+int psx_mod_widescreen_y_margin(void) {
+    return ws_native_wide_active() ? ws_vertical_margin : 0;
+}
+static int ws_draw_vertical_margin(void);
+
+
 /* Native-wide ANCHOR ([widescreen] nw_anchor): how EXTRA splits between the
  * two sides. 0 = centre (OFFSET each side — the default and every existing
  * title), 1 = left (the wide frame's left edge IS the 4:3 left edge and the
@@ -2276,7 +2292,16 @@ static int ws_nw_left_hud_packet(void) {
 static int32_t ws_nw_hud_shift(int32_t x, int32_t w) {
     if (!ws_native_wide_active()) return 0;
     if (ws_nw_extra() <= 0) return 0;
-    if (!ws_nw_left_hud_packet() && !ws_nw_hud_corners) return 0;
+    const int in_hud = ws_nw_left_hud_packet();
+    if (in_hud && ws_early_void && (ws_void_frame != (uint32_t)s_frame_count ||
+                                    ws_void_band != draw_area_top)) {
+        extern void gl_renderer_mask_void_before_hud(int y, int h);
+        ws_void_frame = (uint32_t)s_frame_count;
+        ws_void_band = draw_area_top;
+        gl_renderer_mask_void_before_hud((int)draw_area_top,
+                                         (int)(draw_area_bottom - draw_area_top + 1));
+    }
+    if (!in_hud && !ws_nw_hud_corners) return 0;
     /* Sprite-tag titles (anchor configured): HUD ≡ UNTAGGED rect-family prims
      * — the same discriminator the squash path's hud_sprt_squash used. Tagged
      * prims are character billboards positioned from their GTE anchor; they
@@ -2425,8 +2450,11 @@ static uint32_t reverse_flag;      /* bit 14 */
 static uint32_t texture_disable;   /* bit 15 */
 
 /* Draw area (set by GP0(E3h)/GP0(E4h)) */
-static uint32_t draw_area_left, draw_area_top;
-static uint32_t draw_area_right, draw_area_bottom;
+static int ws_draw_vertical_margin(void) {
+    return draw_area_left == 0 && draw_area_right == 319 &&
+           (draw_area_top == 0 || draw_area_top == 240) &&
+           draw_area_bottom == draw_area_top + 239 ? psx_mod_widescreen_y_margin() : 0;
+}
 
 /* Draw offset (set by GP0(E5h)) */
 static int32_t draw_offset_x, draw_offset_y;
@@ -3347,7 +3375,8 @@ static void raster_pixel(int32_t x, int32_t y, uint16_t color) {
  * https://github.com/mstan/psxrecomp/pull/73
  * Keep that credit with this guarded framebuffer-target variant. */
 static inline int draw_area_wide_active(void) {
-    return ws_native_wide_active() && ws_is_fb_base(draw_area_left) && ws_nw_extra() > 0;
+    return ws_native_wide_active() && ws_is_fb_base(draw_area_left) &&
+           (ws_nw_extra() > 0 || ws_draw_vertical_margin() > 0);
 }
 
 static inline void draw_area_host_x_bounds(int32_t *left, int32_t *right) {
@@ -3367,8 +3396,9 @@ static inline void draw_area_host_x_bounds(int32_t *left, int32_t *right) {
 static inline int draw_area_out_point(int32_t x, int32_t y) {
     int32_t left, right;
     draw_area_host_x_bounds(&left, &right);
+    const int margin = ws_draw_vertical_margin();
     return x < left || x > right
-        || y < (int32_t)draw_area_top  || y > (int32_t)draw_area_bottom;
+        || y < (int32_t)draw_area_top - margin || y > (int32_t)draw_area_bottom + margin;
 }
 
 static inline int draw_area_out_bbox(const int32_t *vx, const int32_t *vy, int n) {
@@ -3381,18 +3411,20 @@ static inline int draw_area_out_bbox(const int32_t *vx, const int32_t *vy, int n
     }
     int32_t left, right;
     draw_area_host_x_bounds(&left, &right);
+    const int margin = ws_draw_vertical_margin();
     return maxx < left || minx > right
-        || maxy < (int32_t)draw_area_top  || miny > (int32_t)draw_area_bottom;
+        || maxy < (int32_t)draw_area_top - margin || miny > (int32_t)draw_area_bottom + margin;
 }
 
 static inline int draw_area_out_rect(int32_t x, int32_t y, int w, int h) {
     if (w <= 0 || h <= 0) return 1;
     int32_t left, right;
     draw_area_host_x_bounds(&left, &right);
+    const int margin = ws_draw_vertical_margin();
     return (x + w - 1) < left
         || x > right
-        || (y + h - 1) < (int32_t)draw_area_top
-        || y > (int32_t)draw_area_bottom;
+        || (y + h - 1) < (int32_t)draw_area_top - margin
+        || y > (int32_t)draw_area_bottom + margin;
 }
 
 /* Rasterize a flat-shaded triangle using DDA scanline fill.
@@ -4901,6 +4933,10 @@ static void gp0_execute_command(void) {
 
     /* Draw-census: capture every drawing primitive's first vertex + camera. */
     if (opcode >= 0x20 && opcode <= 0x7F) {
+        if (ws_draw_vertical_margin()) {
+            extern void gl_renderer_begin_vertical_frame(uint32_t frame);
+            gl_renderer_begin_vertical_frame((uint32_t)s_frame_count);
+        }
         int32_t cvx, cvy;
         parse_vertex(gp0_cmd_buf[1], &cvx, &cvy);
         ws_census_record(opcode, cvx, cvy);

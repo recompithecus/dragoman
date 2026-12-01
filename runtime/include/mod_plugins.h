@@ -127,6 +127,9 @@ int psx_mod_set_fixed_display_aspect(uint32_t numerator,
  */
 int psx_mod_set_adaptive_display_aspect(uint32_t max_numerator,
                                         uint32_t max_denominator);
+/* Follow the drawable with a centered square-pixel 320x240 native canvas. */
+void psx_mod_enable_drawable_hor_plus(void);
+
 /*
  * Select a present-time video filter by its config token ("none", "sharp",
  * "scale2x", "scale3x", "2xsai", "super2xsai", "supereagle", "xbr2x",
