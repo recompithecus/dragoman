@@ -127,7 +127,7 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
  * stretches the 4:3 frame; pair with gte_set_display_aspect (cpu_state.h)
  * for the widescreen field-of-view hack. */
 void gl_renderer_set_display_aspect(int num, int den);
-void gl_renderer_set_drawable_canvas_present(int active);
+void gl_renderer_set_drawable_canvas_present(int active, int scale_x, int scale_y);
 void gl_renderer_note_drawable_resize(void);
 
 /* Select full native-wide mirror rendering instead of the centre-splice fast

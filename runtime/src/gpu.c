@@ -342,11 +342,14 @@ int ws_native_wide_active(void) {
  * frame can classify it as gameplay.  Keep that pre-render setup aware of the
  * configured native-wide viewport; presentation itself remains gated by
  * ws_native_wide_active(). */
+static int ws_drawable_extra_x = -1;
 static int ws_native_wide_configured(void) {
-    return ws_mode == 2 && ws_cfg_num * 3 > ws_cfg_den * 4;
+    return ws_mode == 2 && (ws_drawable_extra_x >= 0
+        ? ws_drawable_extra_x > 0 : ws_cfg_num * 3 > ws_cfg_den * 4);
 }
 static int ws_nw_configured_offset(void) {
     if (!ws_native_wide_configured()) return 0;
+    if (ws_drawable_extra_x >= 0) return ws_drawable_extra_x / 2;
     int numr = 3 * ws_cfg_num - 4 * ws_cfg_den;
     int w = (int)ws_disp_w();
     return (w * numr + 4 * ws_cfg_den) / (8 * ws_cfg_den);
@@ -355,26 +358,41 @@ static int ws_nw_offset(void) {
     if (!ws_native_wide_active()) return 0;
     return ws_nw_configured_offset();
 }
-int ws_nw_extra(void) { return 2 * ws_nw_offset(); }
+static int ws_nw_trailing_column(void) {
+    return ws_drawable_extra_x >= 0 ? ws_drawable_extra_x % 2 : 0;
+}
+int ws_nw_extra(void) {
+    return ws_native_wide_active() ? 2 * ws_nw_offset() + ws_nw_trailing_column() : 0;
+}
 
 /* Opt-in: 320x240 guest bands remain canonical. GL alone owns the sidecar. */
-static int ws_vertical_margin;
+static int ws_vertical_extra;
 static int ws_early_void;
 static uint32_t ws_void_frame = (uint32_t)-1;
 static uint32_t draw_area_left, draw_area_top;
 static uint32_t draw_area_right, draw_area_bottom;
 static uint32_t ws_void_band = (uint32_t)-1;
-void gpu_ws_set_vertical_margin(int margin) { ws_vertical_margin = margin; }
+void gpu_ws_set_drawable_margins(int extra_x, int extra_y) {
+    ws_drawable_extra_x = extra_x;
+    ws_vertical_extra = extra_y;
+}
 void gpu_ws_set_early_void(void) { ws_early_void = 1; }
 int gpu_ws_uses_early_void(void) { return ws_early_void; }
 int psx_ws_y_margin(void) {
     // Like X activation margins, available before a room draws its first frame.
-    return ws_mode == 2 ? ws_vertical_margin : 0;
+    return ws_mode == 2 ? ws_vertical_extra / 2 : 0;
+}
+int psx_ws_y_margin_bottom(void) {
+    return ws_mode == 2 ? (ws_vertical_extra + 1) / 2 : 0;
 }
 int psx_mod_widescreen_y_margin(void) {
-    return ws_native_wide_active() ? ws_vertical_margin : 0;
+    return ws_native_wide_active() ? psx_ws_y_margin() : 0;
+}
+int psx_mod_widescreen_y_margin_bottom(void) {
+    return ws_native_wide_active() ? psx_ws_y_margin_bottom() : 0;
 }
 static int ws_draw_vertical_margin(void);
+static int ws_draw_vertical_margin_bottom(void);
 
 
 /* Native-wide ANCHOR ([widescreen] nw_anchor): how EXTRA splits between the
@@ -565,14 +583,14 @@ static int ws_nw_logic_left(int off) {
 }
 static int ws_nw_logic_right(int off) {
     const int a = ws_nw_anchor_eff();
-    return a == 2 ? 0 : (a == 0 ? off : 2 * off);
+    return a == 2 ? 0 : (a == 0 ? off : 2 * off) + ws_nw_trailing_column();
 }
 /* Per-side PRESENTED reveal in screen px while native-wide is ACTIVE (0 otherwise). */
 static int ws_nw_left(void)  { return ws_nw_split_left(ws_nw_offset()); }
 static int ws_nw_right(void) { return ws_nw_extra() - ws_nw_left(); }
 /* LOGIC margins for the CONFIGURED viewport (pre-classification setup paths). */
 static int ws_nw_configured_left(void)  { return ws_nw_logic_left(ws_nw_configured_offset()); }
-static int ws_nw_configured_right(void) { return ws_nw_logic_right(ws_nw_configured_offset()); }
+static int ws_nw_configured_right(void) { return ws_native_wide_configured() ? ws_nw_logic_right(ws_nw_configured_offset()) : 0; }
 
 /* Per-side X cull margin in screen/world units (the game's draw classifier
  * works in objX-camX where 1 unit ~= 1 native-4:3 screen pixel). The squash
@@ -791,8 +809,8 @@ int psx_ws_cull_edge_site(uint32_t pc, uint32_t instr, int32_t *delta) {
                    : site->side == 1 ?  psx_ws_x_margin_right()
                    : site->side == 3 ?  psx_ws_x_margin_left()
                    : site->side == 5 ? -psx_ws_y_margin()
-                   : site->side == 6 ?  psx_ws_y_margin()
-                   : site->side == 7 ?  2 * psx_ws_y_margin()
+                   : site->side == 6 ?  psx_ws_y_margin_bottom()
+                   : site->side == 7 ?  psx_ws_y_margin() + psx_ws_y_margin_bottom()
                                      :  psx_ws_x_margin_left() + psx_ws_x_margin_right();
         }
         return 1;
@@ -1278,7 +1296,7 @@ static int ws_bg2d_side_cols(int off) {
 }
 /* Extra tile columns on each side (the per-side reveal, ceil'd to tiles). */
 static int ws_bg2d_left_cols(void)  { return ws_bg2d_side_cols(ws_nw_logic_left(ws_nw_offset())); }
-static int ws_bg2d_right_cols(void) { return ws_bg2d_side_cols(ws_nw_logic_right(ws_nw_offset())); }
+static int ws_bg2d_right_cols(void) { return ws_bg2d_side_cols(ws_native_wide_active() ? ws_nw_logic_right(ws_nw_offset()) : 0); }
 /* Column count: base + both-side reveal. */
 static void mmx6_bg_refill_tick(void);   /* defined below (ring-freshness fix) */
 int psx_ws_bg2d_cols(int base) {
@@ -2469,10 +2487,16 @@ static uint32_t reverse_flag;      /* bit 14 */
 static uint32_t texture_disable;   /* bit 15 */
 
 /* Draw area (set by GP0(E3h)/GP0(E4h)) */
-static int ws_draw_vertical_margin(void) {
+static int ws_draw_vertical_band(void) {
     return draw_area_left == 0 && draw_area_right == 319 &&
            (draw_area_top == 0 || draw_area_top == 240) &&
-           draw_area_bottom == draw_area_top + 239 ? psx_mod_widescreen_y_margin() : 0;
+           draw_area_bottom == draw_area_top + 239;
+}
+static int ws_draw_vertical_margin(void) {
+    return ws_draw_vertical_band() ? psx_mod_widescreen_y_margin() : 0;
+}
+static int ws_draw_vertical_margin_bottom(void) {
+    return ws_draw_vertical_band() ? psx_mod_widescreen_y_margin_bottom() : 0;
 }
 
 /* Draw offset (set by GP0(E5h)) */
@@ -3395,7 +3419,7 @@ static void raster_pixel(int32_t x, int32_t y, uint16_t color) {
  * Keep that credit with this guarded framebuffer-target variant. */
 static inline int draw_area_wide_active(void) {
     return ws_native_wide_active() && ws_is_fb_base(draw_area_left) &&
-           (ws_nw_extra() > 0 || ws_draw_vertical_margin() > 0);
+           (ws_nw_extra() > 0 || ws_draw_vertical_margin_bottom() > 0);
 }
 
 static inline void draw_area_host_x_bounds(int32_t *left, int32_t *right) {
@@ -3417,7 +3441,7 @@ static inline int draw_area_out_point(int32_t x, int32_t y) {
     draw_area_host_x_bounds(&left, &right);
     const int margin = ws_draw_vertical_margin();
     return x < left || x > right
-        || y < (int32_t)draw_area_top - margin || y > (int32_t)draw_area_bottom + margin;
+        || y < (int32_t)draw_area_top - margin || y > (int32_t)draw_area_bottom + ws_draw_vertical_margin_bottom();
 }
 
 static inline int draw_area_out_bbox(const int32_t *vx, const int32_t *vy, int n) {
@@ -3432,7 +3456,7 @@ static inline int draw_area_out_bbox(const int32_t *vx, const int32_t *vy, int n
     draw_area_host_x_bounds(&left, &right);
     const int margin = ws_draw_vertical_margin();
     return maxx < left || minx > right
-        || maxy < (int32_t)draw_area_top - margin || miny > (int32_t)draw_area_bottom + margin;
+        || maxy < (int32_t)draw_area_top - margin || miny > (int32_t)draw_area_bottom + ws_draw_vertical_margin_bottom();
 }
 
 static inline int draw_area_out_rect(int32_t x, int32_t y, int w, int h) {
@@ -3443,7 +3467,7 @@ static inline int draw_area_out_rect(int32_t x, int32_t y, int w, int h) {
     return (x + w - 1) < left
         || x > right
         || (y + h - 1) < (int32_t)draw_area_top - margin
-        || y > (int32_t)draw_area_bottom + margin;
+        || y > (int32_t)draw_area_bottom + ws_draw_vertical_margin_bottom();
 }
 
 /* Rasterize a flat-shaded triangle using DDA scanline fill.

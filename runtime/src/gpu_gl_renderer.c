@@ -520,13 +520,14 @@ static GLuint s_wide_rb[WIDE_MAX_SURF];      /* depth-stencil RB per surface (ma
 static int    s_wide_base[WIDE_MAX_SURF];    /* base_x per surface (-1 = free) */
 /* Vert+ uses distinct FBOs keyed by (display x, display y). Guest VRAM
  * stays 1024x512. Non-Vert+ keeps the original X-only key and full VRAM Y. */
-static int g_wide_margin_y, g_wide_cur_y;
+static int g_wide_top, g_wide_extra_y, g_wide_cur_y;
 static uint32_t s_wide_clear_frame[WIDE_MAX_SURF];
 static GLint s_geo_uYoff, s_geo_uYhalf, s_tex_uYoff, s_tex_uYhalf;
 extern int psx_mod_widescreen_y_margin(void);
+extern int psx_mod_widescreen_y_margin_bottom(void);
 extern int gpu_ws_uses_early_void(void);
-static int wide_height(void) { return g_wide_margin_y ? 240 + 2 * g_wide_margin_y : VRAM_H; }
-static int wide_key(int x, int y) { return x + (g_wide_margin_y ? y * VRAM_W : 0); }
+static int wide_height(void) { return g_wide_extra_y ? 240 + g_wide_extra_y : VRAM_H; }
+static int wide_key(int x, int y) { return x + (g_wide_extra_y ? y * VRAM_W : 0); }
 static int    g_wide_w        = 0;           /* wide width (native px); 0 = disabled */
 static int    g_wide_off      = 0;           /* LEFT reveal / x-translation (native px) */
 static int    g_wide_native_w = 0;           /* canonical framebuffer width (native px) */
@@ -796,8 +797,11 @@ static void letterbox_rect_aspect(int ww, int wh, int num, int den,
 static void letterbox_rect(int ww, int wh, int *x, int *y, int *w, int *h);
 /* The game canvas and host drawable are separate: keep native texels for the
  * former and fit the final picture directly on the latter's pixel grid. */
-void gl_renderer_set_drawable_canvas_present(int active) {
+static int s_canvas_scale_x, s_canvas_scale_y;
+void gl_renderer_set_drawable_canvas_present(int active, int scale_x, int scale_y) {
     s_drawable_canvas_present = !!active;
+    s_canvas_scale_x = scale_x;
+    s_canvas_scale_y = scale_y;
 }
 
 static void present_target_quad(GLuint tex, int tex_w, int tex_h,
@@ -873,7 +877,7 @@ static void pres_record(int path, int dx, int dy, int w, int h,
     e->sidecar_w = path == GL_PRES_WIDE ? g_wide_w * s_scale : 0;
     e->sidecar_h = path == GL_PRES_WIDE ? wide_height() * s_scale : 0;
     e->extra_x = ws_nw_extra();
-    e->extra_y = 2 * psx_mod_widescreen_y_margin();
+    e->extra_y = psx_mod_widescreen_y_margin() + psx_mod_widescreen_y_margin_bottom();
     e->glerr = probe_pixels ? (uint16_t)glGetError() : 0;
     e->dx = (int16_t)dx; e->dy = (int16_t)dy;
     e->w  = (int16_t)w;  e->h  = (int16_t)h;
@@ -1591,7 +1595,7 @@ static void mark_prim_dirty(const int *xs, const int *ys, int n, int textured) {
  * surface) bleed into the OTHER band's rows — presented one frame later as
  * top/bottom edge flicker (16:9 GL only). */
 static void wide_set_y_projection(GLint off, GLint half, int enabled) {
-    p_glUniform1f(off, enabled && g_wide_margin_y ? (float)(g_wide_margin_y - g_wide_cur_y) : 0.f);
+    p_glUniform1f(off, enabled && g_wide_extra_y ? (float)(g_wide_top - g_wide_cur_y) : 0.f);
     p_glUniform1f(half, enabled ? wide_height() * 0.5f : 256.f);
 }
 static void wide_target_begin(int dx, GLint uXoff, GLint uXhalf, GLint uYoff, GLint uYhalf) {
@@ -1599,7 +1603,7 @@ static void wide_target_begin(int dx, GLint uXoff, GLint uXhalf, GLint uYoff, GL
         p_glBindFramebuffer(PSXGL_FRAMEBUFFER, g_wide_cur);
     glViewport(0, 0, g_wide_w * s_scale, wide_height() * s_scale);
     glEnable(GL_SCISSOR_TEST);
-    if (g_wide_margin_y)
+    if (g_wide_extra_y)
         glScissor(0, 0, g_wide_w * s_scale, wide_height() * s_scale);
     else {
         int sy = s_area_y1, sh = s_area_y2 - s_area_y1 + 1;
@@ -1668,7 +1672,7 @@ static void wide_blit_center(GLuint wide_fbo, int base_x, int disp_y, int disp_h
 /* True if [lo,hi] (canonical draw-x) lies strictly inside the 4:3 frame, so the
  * prim adds nothing to either reveal margin and its mirror can be skipped. */
 static int mirror_x_center_only(int lo, int hi) {
-    if (!s_wide_fast || g_wide_margin_y) return 0;
+    if (!s_wide_fast || g_wide_extra_y) return 0;
     int base = g_wide_cur_base, native_w = g_wide_native_w;
     if (native_w <= 0) return 0;
     return (lo >= base) && (hi < base + native_w);
@@ -2290,10 +2294,10 @@ static void gpu_flat_rect(int x,int y,int w,int h,uint16_t c,int semi) {
             // strips keep their authored height; fades and flashes cover the
             // newly revealed rows as well as columns. Only the mirror grows.
             const int band_y = g_wide_cur_y;
-            const int full_band = g_wide_margin_y > 0 && y <= band_y &&
+            const int full_band = g_wide_extra_y > 0 && y <= band_y &&
                                   y + h >= band_y + 240;
-            const int my = full_band ? g_wide_margin_y : 0;
-            wide_flat_rect_direct(0, y - my, g_wide_w, h + 2 * my, c, semi);
+            const int my = full_band ? g_wide_top : 0;
+            wide_flat_rect_direct(0, y - my, g_wide_w, h + (full_band ? g_wide_extra_y : 0), c, semi);
             gl_perf_mirror_end();
             hr_end();
         }
@@ -3447,11 +3451,13 @@ static void glb_wide_configure(int wide_w, int offset, int native_w) {
     flush_tex_batch();   /* a queued batch's wide mirror targets the CURRENT surfaces */
     if (wide_w <= 0) { wide_free_all(); g_wide_w = 0; g_wide_off = 0; g_wide_native_w = 0; s_cw_wide_ms += cw_ms() - t0; return; }
     const int my = psx_mod_widescreen_y_margin();
-    if (wide_w != g_wide_w || my != g_wide_margin_y) {
+    const int extra_y = my + psx_mod_widescreen_y_margin_bottom();
+    if (wide_w != g_wide_w || extra_y != g_wide_extra_y) {
         wide_free_all();
         gl_renderer_invalidate_present();
     }
-    g_wide_margin_y = my;
+    g_wide_top = my;
+    g_wide_extra_y = extra_y;
     g_wide_w = wide_w;
     g_wide_off = offset;
     g_wide_native_w = native_w;
@@ -3463,7 +3469,7 @@ static void glb_wide_set_target(int base_x) {
     if (!s_raster_ok) { g_wide_cur = 0; return; }
     double t0 = cw_ms(); s_cw_wide_sets++;
     flush_tex_batch();   /* drain into the OLD target before switching */
-    if (g_wide_margin_y && (base_x != 0 || s_area_x2 != 319 ||
+    if (g_wide_extra_y && (base_x != 0 || s_area_x2 != 319 ||
             (s_area_y1 != 0 && s_area_y1 != 240) || s_area_y2 != s_area_y1 + 239)) {
         g_wide_cur = 0;
         return;
@@ -3484,7 +3490,7 @@ static void glb_wide_clear(int base_x, int y, int h, uint16_t color) {
     if (!s_raster_ok || s_ws_ablate == 1) return;
     double t0 = cw_ms(); s_cw_wide_clears++;
     flush_tex_batch();
-    if (g_wide_margin_y) return; /* parity sidecar clears in begin_vertical_frame */
+    if (g_wide_extra_y) return; /* parity sidecar clears in begin_vertical_frame */
     GLuint fbo = wide_fbo_for(base_x);
     if (!fbo) { s_cw_wide_ms += cw_ms() - t0; return; }
     gl_perf_mirror_begin();
@@ -3514,7 +3520,7 @@ static void glb_wide_clear(int base_x, int y, int h, uint16_t color) {
 /* Clear only the two synthetic reveal strips, preserving the centred canonical
  * framebuffer. This is an opt-in transition cleanup driven by gpu.c. */
 void gl_renderer_begin_vertical_frame(uint32_t frame) {
-    if (!g_wide_cur || !g_wide_margin_y) return;
+    if (!g_wide_cur || !g_wide_extra_y) return;
     for (int i = 0; i < WIDE_MAX_SURF; ++i) {
         if (s_wide_fbo[i] != g_wide_cur) continue;
         if (s_wide_clear_frame[i] == frame) return;
@@ -4714,15 +4720,15 @@ static int vf_present(GLuint tex, int tex_w, int tex_h, int x, int y, int w, int
                            lx, ly, lw, lh, v_flip, video_filter_get());
 }
 
-static void present_target_quad(GLuint tex, int tex_w, int tex_h,
+static void present_target_quad_mode(GLuint tex, int tex_w, int tex_h,
                                 int x, int y, int w, int h, int linear,
                                 int lx, int ly, int lw, int lh, int v_flip,
-                                int native_w, int native_h) {
+                                int native_w, int native_h, int integer) {
     float u0, v0, u1, v1;
     /* Opt-in video filter (VF_NONE = the historical path below, untouched).
      * Only picture-oriented sources are filtered (v_flip=1); a re-presented
      * drawable capture is already filtered screen content. */
-    if (v_flip && video_filter_get() != VF_NONE &&
+    if (!integer && v_flip && video_filter_get() != VF_NONE &&
         vf_present(tex, tex_w, tex_h, x, y, w, h, native_w, native_h, lx, ly, lw, lh, v_flip))
         return;
     p_glBindFramebuffer(PSXGL_FRAMEBUFFER, 0);
@@ -4736,11 +4742,13 @@ static void present_target_quad(GLuint tex, int tex_w, int tex_h,
     /* Half-texel inset: with GL_LINEAR, corner-mapped UVs make the outermost
      * dest pixels blend the border texel with VRAM outside the content rect
      * (visible edge stripe with AA on). Center-mapped UVs keep edge samples
-     * inside the rect; interior sampling is unchanged. */
-    u0 = ((float)x + 0.5f) / (float)tex_w;
-    v0 = ((float)y + 0.5f) / (float)tex_h;
-    u1 = ((float)(x + w) - 0.5f) / (float)tex_w;
-    v1 = ((float)(y + h) - 0.5f) / (float)tex_h;
+     * inside the rect. At integer scale use the texel edges instead, so
+     * even the outermost texels get exactly the same number of samples. */
+    const float inset = integer ? 0.f : 0.5f;
+    u0 = ((float)x + inset) / (float)tex_w;
+    v0 = ((float)y + inset) / (float)tex_h;
+    u1 = ((float)(x + w) - inset) / (float)tex_w;
+    v1 = ((float)(y + h) - inset) / (float)tex_h;
     /* PRESENT_VS always samples with mix(v0,v1,1-p.y). For CPU/FBO guest
      * bands that is the correct PSX top-down → GL mapping (v_flip=1). For a
      * glCopyTexSubImage2D of the already-presented drawable, the texture
@@ -4756,6 +4764,14 @@ static void present_target_quad(GLuint tex, int tex_w, int tex_h,
     glDrawArrays(GL_TRIANGLES, 0, 3);
     p_glBindVertexArray(0);
     p_glUseProgram(0);
+}
+
+static void present_target_quad(GLuint tex, int tex_w, int tex_h,
+                                int x, int y, int w, int h, int linear,
+                                int lx, int ly, int lw, int lh, int v_flip,
+                                int native_w, int native_h) {
+    present_target_quad_mode(tex, tex_w, tex_h, x, y, w, h, linear,
+                             lx, ly, lw, lh, v_flip, native_w, native_h, 0);
 }
 
 int gl_renderer_present_hold_last(void) {
@@ -4847,6 +4863,14 @@ void gl_renderer_present_vram(int disp_x, int disp_y, int w, int h, int linear,
         letterbox_rect_aspect(ww, wh, 4, 3, &lx, &ly, &lw, &lh);
     else
         letterbox_rect(ww, wh, &lx, &ly, &lw, &lh);
+    const int integer = s_drawable_canvas_present && w == 320 && h == 240 &&
+                        s_canvas_scale_x > 0 && s_canvas_scale_y > 0 &&
+                        w * s_canvas_scale_x <= ww && h * s_canvas_scale_y <= wh;
+    if (integer) {
+        lw = w * s_canvas_scale_x; lh = h * s_canvas_scale_y;
+        lx = (ww - lw) / 2; ly = (wh - lh) / 2;
+        linear = 0;
+    }
     /* No short-band adjustment on the 15-bit FBO path: a game's native short
      * display mode (e.g. 216/224-line menus) must fill the rect as before.
      * The FMV band fix lives in the depth24/CPU present paths only. */
@@ -4861,7 +4885,7 @@ void gl_renderer_present_vram(int disp_x, int disp_y, int w, int h, int linear,
         if (!s_drawable_canvas_present)
             border_blit_window_bars(ww, wh, lx, lw, linear);
     }
-    int interp_pair = interp_capture(s_hr_fbo, disp_x, disp_y, w, h,
+    int interp_pair = integer ? 0 : interp_capture(s_hr_fbo, disp_x, disp_y, w, h,
                                      linear, force_4_3, GL_PRES_VRAM);
     if (interp_pair) {
         /* Interp owns Swap — still snapshot the band so resim hold-last has
@@ -4874,8 +4898,8 @@ void gl_renderer_present_vram(int disp_x, int disp_y, int w, int h, int linear,
         s_last_dx = disp_x; s_last_dy = disp_y; s_last_dw = w; s_last_dh = h;
         return;
     }
-    present_target_quad(s_hr_tex, VRAM_W, VRAM_H,
-                        disp_x, disp_y, w, h, linear, lx, ly, lw, lh, 1, w, h);
+    present_target_quad_mode(s_hr_tex, VRAM_W, VRAM_H,
+                             disp_x, disp_y, w, h, linear, lx, ly, lw, lh, 1, w, h, integer);
     pres_record(GL_PRES_VRAM, disp_x, disp_y, w, h, lx, ly, lw, lh);
     hold_capture_drawable();
     latency_ring_mark(LAT_SWAP_BEGIN);
@@ -4898,17 +4922,19 @@ void gl_renderer_present_vram(int disp_x, int disp_y, int w, int h, int linear,
  * x-translated by the reveal offset. No-op when s_wide_fast is off (then the
  * mirror drew the full surface, as before). Shared by both present paths. */
 static void wide_blit_center(GLuint wide_fbo, int base_x, int disp_y, int disp_h) {
-    if ((!s_wide_fast && !g_wide_margin_y) || g_wide_w <= 0) return;
+    if ((!s_wide_fast && !g_wide_extra_y) || g_wide_w <= 0) return;
     int native_w = g_wide_native_w;
     if (native_w <= 0) return;
     int S = s_scale;
-    if (g_wide_margin_y) {
+    if (g_wide_extra_y) {
         p_glBindFramebuffer(PSXGL_READ_FRAMEBUFFER, s_hr_fbo);
         p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, wide_fbo);
         glDisable(GL_SCISSOR_TEST);
+        // With integer fill, both axes can grow together. The canonical band
+        // starts after the left reveal, not at the sidecar's left edge.
         p_glBlitFramebuffer(base_x * S, disp_y * S, (base_x + native_w) * S,
-                            (disp_y + disp_h) * S, 0, g_wide_margin_y * S,
-                            native_w * S, (g_wide_margin_y + disp_h) * S,
+                            (disp_y + disp_h) * S, g_wide_off * S, g_wide_top * S,
+                            (g_wide_off + native_w) * S, (g_wide_top + disp_h) * S,
                             GL_COLOR_BUFFER_BIT, GL_NEAREST);
         p_glBindFramebuffer(PSXGL_FRAMEBUFFER, 0);
         return;
@@ -5027,7 +5053,7 @@ static void wide_blit_border(GLuint wide_fbo, int disp_y, int disp_h, int linear
 }
 
 void gl_renderer_mask_void_before_hud(int y, int h) {
-    if (!g_wide_cur || g_wide_margin_y) return;
+    if (!g_wide_cur || g_wide_extra_y) return;
     flush_flat_batch();
     flush_tex_batch();
     wide_blit_border(g_wide_cur, y, h, 0);
@@ -5061,7 +5087,7 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
     flush_flat_batch();
     flush_tex_batch();
     flush_cpu_upload();
-    if (!drawable_needs_repaint(ww, wh) && !g_wide_margin_y && s_force_present_remaining <= 0 &&
+    if (!drawable_needs_repaint(ww, wh) && !g_wide_extra_y && s_force_present_remaining <= 0 &&
         s_last_present_path == GL_PRES_WIDE &&
         s_last_dx == disp_x && s_last_dy == disp_y &&
         s_last_dw == g_wide_w && s_last_dh == disp_h &&
@@ -5075,6 +5101,17 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
     gl_perf_present_enter();
     int lx, ly, lw, lh;
     letterbox_rect(ww, wh, &lx, &ly, &lw, &lh);
+    const int src_y = g_wide_extra_y ? 0 : disp_y;
+    const int src_h = g_wide_extra_y ? wide_height() : disp_h;
+    const int integer_w = g_wide_w * s_canvas_scale_x;
+    const int integer_h = src_h * s_canvas_scale_y;
+    const int integer = s_drawable_canvas_present && g_wide_native_w == 320 && disp_h == 240 &&
+                        integer_w > 0 && integer_h > 0 && integer_w <= ww && integer_h <= wh;
+    if (integer) {
+        lw = integer_w; lh = integer_h;
+        lx = (ww - lw) / 2; ly = (wh - lh) / 2;
+        linear = 0;
+    }
     wide_blit_center(fbo, disp_x, disp_y, disp_h);   /* fast-path: authoritative centre */
     if (!gpu_ws_uses_early_void()) wide_blit_border(fbo, disp_y, disp_h, linear);   /* void borders over the map-less columns */
 
@@ -5084,9 +5121,7 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
     if (lx != 0 || ly != 0 || lw != ww || lh != wh) {
         glClearColor(0.f, 0.f, 0.f, 1.f); glClear(GL_COLOR_BUFFER_BIT);
     }
-    const int src_y = g_wide_margin_y ? 0 : disp_y;
-    const int src_h = g_wide_margin_y ? wide_height() : disp_h;
-    int interp_pair = interp_capture(fbo, 0, src_y, g_wide_w, src_h,
+    int interp_pair = integer ? 0 : interp_capture(fbo, 0, src_y, g_wide_w, src_h,
                                      linear, 0, GL_PRES_WIDE);
     if (interp_pair) {
         hold_capture_native_fbo(fbo, 0, src_y, g_wide_w, src_h, 0, linear);
@@ -5098,12 +5133,12 @@ int gl_renderer_present_wide_fbo(int disp_x, int disp_y, int disp_h, int linear)
         s_last_dw = g_wide_w; s_last_dh = disp_h;
         return 1;
     }
-    if (!s_drawable_canvas_present || linear || video_filter_get() != VF_NONE ||
+    if (integer || !s_drawable_canvas_present || linear || video_filter_get() != VF_NONE ||
         !vf_present_kind(tex, g_wide_w, wide_height(), 0, src_y, g_wide_w, src_h,
                          g_wide_w, src_h, lx, ly, lw, lh, 1, VF_SHARP))
-        present_target_quad(tex, g_wide_w, wide_height(),
-                            0, src_y, g_wide_w, src_h, linear, lx, ly, lw, lh, 1,
-                            g_wide_w, src_h);
+        present_target_quad_mode(tex, g_wide_w, wide_height(),
+                                 0, src_y, g_wide_w, src_h, linear, lx, ly, lw, lh, 1,
+                                 g_wide_w, src_h, integer);
     pres_record(GL_PRES_WIDE, disp_x, src_y, g_wide_w, src_h, lx, ly, lw, lh);
     hold_capture_drawable();
     latency_ring_mark(LAT_SWAP_BEGIN);

@@ -1289,6 +1289,10 @@ static int           g_ws_adaptive_max_den = 9;
 /* Opt-in square-pixel native 2D canvas. The native-wide backend keeps the
  * canonical guest framebuffer; only the mirror gains columns. */
 static bool g_ws_drawable_hor_plus = false;
+static bool g_ws_integer_canvas = false;
+extern "C" void psx_mod_enable_integer_canvas(void) {
+    g_ws_integer_canvas = true;
+}
 extern "C" void psx_mod_enable_drawable_hor_plus(void) {
     g_ws_drawable_hor_plus = true;
     g_ws_adaptive_view = true;
@@ -1304,7 +1308,7 @@ static constexpr PixelAspect kSquarePixels{1, 1};
 static constexpr CanvasMargins kDrawableGuard{1024 - kNativeCanvas.width, 256};
 static CanvasSize g_drawable_canvas = kNativeCanvas;
 static CanvasSize g_canvas_drawable = {};
-extern "C" void gpu_ws_set_vertical_margin(int margin);
+extern "C" void gpu_ws_set_drawable_margins(int extra_x, int extra_y);
 extern "C" int psx_mod_widescreen_y_margin(void);
 
 extern "C" int psx_mod_set_fixed_display_aspect(
@@ -1573,24 +1577,40 @@ static void update_adaptive_widescreen() {
     if (g_ws_drawable_hor_plus) {
         if (sdl_renderer) SDL_GetRendererOutputSize(sdl_renderer, &width, &height);
         else {
+            // The SDL3 shim maps this to SDL_GetWindowSizeInPixels.
             SDL_GL_GetDrawableSize(sdl_window, &width, &height);
-#ifndef PSX_SDL_NO_RENDER
-            if (g_gl_active) gl_renderer_set_drawable_canvas_present(1);
-#endif
         }
     } else SDL_GetWindowSize(sdl_window, &width, &height);
     if (width <= 0 || height <= 0) return;
 
     int num = width, den = height;
+    bool canvas_changed = false;
+    bool integer_canvas = false;
     if (g_ws_drawable_hor_plus) {
+        const bool resized = width != g_canvas_drawable.width || height != g_canvas_drawable.height;
         g_canvas_drawable = {width, height};
-        g_drawable_canvas = solve_drawable_canvas(
-            {width, height}, kNativeCanvas, kSquarePixels, kDrawableGuard,
-            g_drawable_canvas);
+        const auto integer = g_ws_integer_canvas && g_gl_active && g_gl_fbo_present
+            ? solve_integer_canvas(g_canvas_drawable, kNativeCanvas, kSquarePixels, kDrawableGuard)
+            : IntegerCanvas{};
+        const auto previous = g_drawable_canvas;
+        integer_canvas = integer.scale_y > 0;
+        g_drawable_canvas = integer_canvas ? integer.size : solve_drawable_canvas(
+            g_canvas_drawable, kNativeCanvas, kSquarePixels, kDrawableGuard, g_drawable_canvas);
+        canvas_changed = previous.width != g_drawable_canvas.width ||
+                         previous.height != g_drawable_canvas.height;
+#ifndef PSX_SDL_NO_RENDER
+        if (g_gl_active)
+            gl_renderer_set_drawable_canvas_present(1, integer.scale_x, integer.scale_y);
+#endif
+        if (resized && fps_telemetry_enabled())
+            std::printf("psxrecomp: drawable %dx%d, canvas %dx%d, integer scale %dx%d\n",
+                        width, height, g_drawable_canvas.width, g_drawable_canvas.height,
+                        integer.scale_x, integer.scale_y);
         num = g_drawable_canvas.width;
         den = g_gl_active && g_gl_fbo_present ? g_drawable_canvas.height
                                              : kNativeCanvas.height;
-        gpu_ws_set_vertical_margin((den - kNativeCanvas.height) / 2);
+        gpu_ws_set_drawable_margins(integer.scale_y ? num - kNativeCanvas.width : -1,
+                                    den - kNativeCanvas.height);
         const int divisor = aspect_gcd(num, den);
         num /= divisor;
         den /= divisor;
@@ -1605,7 +1625,7 @@ static void update_adaptive_widescreen() {
         num /= divisor;
         den /= divisor;
     }
-    if (num == g_video_aspect_num && den == g_video_aspect_den) return;
+    if (!canvas_changed && num == g_video_aspect_num && den == g_video_aspect_den) return;
 
     g_video_aspect_num = num;
     g_video_aspect_den = den;
@@ -1616,7 +1636,9 @@ static void update_adaptive_widescreen() {
     }
 
     if (g_ws_engaged) {
-        const bool wide = num * 3 != den * 4;
+        const bool wide = num * 3 != den * 4 || (integer_canvas &&
+            (g_drawable_canvas.width != kNativeCanvas.width ||
+             g_drawable_canvas.height != kNativeCanvas.height));
         const int mode = wide ? (g_ws_native_wide ? 2 : 1) : 0;
         gte_set_display_aspect(mode == 1 ? num : 4,
                                mode == 1 ? den : 3);
@@ -13554,6 +13576,13 @@ session_reboot:
 #endif
 
     Uint32 win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+    if (g_ws_drawable_hor_plus) {
+#ifdef PSX_SDL3
+        win_flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#else
+        win_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
+    }
     if (g_video_renderer == 1) {
         configure_core_gl_context_attributes();
         win_flags |= SDL_WINDOW_OPENGL;
@@ -13588,8 +13617,8 @@ session_reboot:
      * count (2/3/1 beat) that reads as moving-object judder. If the panel is
      * within ~2% of 60 Hz, nudge the pacer to the exact panel period so the pacer
      * and vsync agree and 30fps content pads to a steady 2 refreshes each.
-     * Non-~60Hz panels keep the PSX rate (vsync then governs; wrong-speed sim is
-     * worse than a benign slow beat). */
+     * Exact 120 Hz similarly pads each guest vblank to two host refreshes.
+     * Other panels keep the PSX rate (wrong-speed sim is worse than a beat). */
     {
         SDL_DisplayMode dm;
         int disp_idx = SDL_GetWindowDisplayIndex(sdl_window);
@@ -13598,11 +13627,17 @@ session_reboot:
             g_host_refresh_hz = host_hz;
             if (host_hz >= 58.8 && host_hz <= 61.2) {
                 g_frame_period_ms = 1000.0 / host_hz;
-                std::printf("psxrecomp: sync-to-host-refresh: pacing to %d Hz panel "
-                            "(%.4f ms/frame)\n", dm.refresh_rate, g_frame_period_ms);
+                std::printf("psxrecomp: sync-to-host-refresh: pacing to %.3f Hz panel "
+                            "(%.4f ms/frame)\n", host_hz, g_frame_period_ms);
+            } else if (host_hz >= 119.995 && host_hz <= 120.005) {
+                // Match two host refreshes per guest vblank without changing
+                // guest clocks or enabling interpolated presents.
+                g_frame_period_ms = 2000.0 / host_hz;
+                std::printf("psxrecomp: sync-to-host-refresh: 2:1 on %.3f Hz panel "
+                            "(%.4f ms/frame)\n", host_hz, g_frame_period_ms);
             } else {
-                std::printf("psxrecomp: host panel %d Hz not ~60 Hz; keeping PSX "
-                            "59.94 Hz pacing\n", dm.refresh_rate);
+                std::printf("psxrecomp: host panel %.3f Hz not ~60/120 Hz; keeping PSX "
+                            "59.94 Hz pacing\n", host_hz);
             }
         }
     }

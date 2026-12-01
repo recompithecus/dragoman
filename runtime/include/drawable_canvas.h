@@ -29,3 +29,30 @@ constexpr CanvasSize solve_drawable_canvas(CanvasSize drawable, CanvasSize nativ
     return {native.width + 2 * int(mx > limit.x ? limit.x : mx),
             native.height + 2 * int(my > limit.y ? limit.y : my)};
 }
+
+struct IntegerCanvas {
+    CanvasSize size;
+    int scale_x, scale_y;
+};
+
+// A pixel aspect of p:q requires a whole p-by-q block (in lowest terms).
+// A zero scale means the base frame will not fit; use sharp-fit in that case.
+constexpr IntegerCanvas solve_integer_canvas(CanvasSize drawable, CanvasSize native,
+                                              PixelAspect pixel, CanvasMargins limit) {
+    if (drawable.width <= 0 || drawable.height <= 0 ||
+        pixel.numerator <= 0 || pixel.denominator <= 0 ||
+        native.width <= 0 || native.height <= 0)
+        return {native, 0, 0};
+    int p = pixel.numerator, q = pixel.denominator;
+    int a = p, b = q;
+    while (b) { const int r = a % b; a = b; b = r; }
+    p /= a;
+    q /= a;
+    const int kw = drawable.width / native.width / p;
+    const int kh = drawable.height / native.height / q;
+    const int k = kw < kh ? kw : kh;
+    if (!k) return {native, 0, 0};
+    const int w = drawable.width / (k * p), h = drawable.height / (k * q);
+    const int max_w = native.width + 2 * limit.x, max_h = native.height + 2 * limit.y;
+    return {{w < max_w ? w : max_w, h < max_h ? h : max_h}, k * p, k * q};
+}
