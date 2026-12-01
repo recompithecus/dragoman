@@ -5401,11 +5401,21 @@ static inline void draw_area_host_x_bounds(int32_t *left, int32_t *right) {
     }
 }
 
+static inline int draw_area_wide_y_margin(void) {
+    if (!ws_nw_y_margin || !ws_native_wide_active() ||
+        !ws_is_fb_base(draw_area_left) ||
+        (draw_area_top != 0 && draw_area_top != (uint32_t)ws_nw_band_height) ||
+        draw_area_bottom + 1 != draw_area_top + (uint32_t)ws_nw_band_height)
+        return 0;
+    return ws_nw_y_margin;
+}
+
 static inline int draw_area_out_point(int32_t x, int32_t y) {
     int32_t left, right;
     draw_area_host_x_bounds(&left, &right);
+    const int y_margin = draw_area_wide_y_margin();
     return x < left || x > right
-        || y < (int32_t)draw_area_top  || y > (int32_t)draw_area_bottom;
+        || y < ((int32_t)draw_area_top - y_margin)  || y > ((int32_t)draw_area_bottom + y_margin);
 }
 
 static inline int draw_area_out_bbox(const int32_t *vx, const int32_t *vy, int n) {
@@ -5418,18 +5428,20 @@ static inline int draw_area_out_bbox(const int32_t *vx, const int32_t *vy, int n
     }
     int32_t left, right;
     draw_area_host_x_bounds(&left, &right);
+    const int y_margin = draw_area_wide_y_margin();
     return maxx < left || minx > right
-        || maxy < (int32_t)draw_area_top  || miny > (int32_t)draw_area_bottom;
+        || maxy < ((int32_t)draw_area_top - y_margin)  || miny > ((int32_t)draw_area_bottom + y_margin);
 }
 
 static inline int draw_area_out_rect(int32_t x, int32_t y, int w, int h) {
     if (w <= 0 || h <= 0) return 1;
     int32_t left, right;
     draw_area_host_x_bounds(&left, &right);
+    const int y_margin = draw_area_wide_y_margin();
     return (x + w - 1) < left
         || x > right
-        || (y + h - 1) < (int32_t)draw_area_top
-        || y > (int32_t)draw_area_bottom;
+        || (y + h - 1) < ((int32_t)draw_area_top - y_margin)
+        || y > ((int32_t)draw_area_bottom + y_margin);
 }
 
 /* Rasterize a flat-shaded triangle using DDA scanline fill.
