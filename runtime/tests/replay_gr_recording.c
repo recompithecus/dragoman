@@ -299,7 +299,7 @@ static int run(const char *name, const uint8_t *data, size_t size, int second,
         /* Wide surfaces are not in the snapshot. Configuring them makes the
          * closing snapshot fail to save, which rejects the recording. */
         case GRR_WIDE_CONFIGURE: a[0] = i32(&r); a[1] = i32(&r);
-            sw_wide_configure(a[0], a[1]); break;
+            sw_wide_configure(a[0], a[1], 0, 0); break;
         case GRR_WIDE_SET_VIEW:
             for (int i = 0; i < 4; ++i) a[i] = i32(&r);
             sw_wide_set_view(a[0], a[1], a[2], a[3]); break;

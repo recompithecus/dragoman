@@ -6478,12 +6478,6 @@ int gl_renderer_texture_banks_supported(void) {
                                 psx_mod_netplay_requires_texture_banks()));
 }
 
-int gl_renderer_vertical_reveal_limit(void) {
-    if (!s_raster_ok || s_gl_max_dim <= 0 || s_stereo_mode || s_hiw) return 0;
-    const int room = s_gl_max_dim / alloc_scale_for(s_out_scale) - VRAM_H;
-    return room > VRAM_H * 2 ? VRAM_H / 2 : room > 0 ? room / 4 : 0;
-}
-
 int gl_renderer_fit_wide_aspect(int disp_w, int *num, int *den) {
     /* No sync point: pure arithmetic on limits that change only while the
      * emulation thread holds the context (main.cpp asks every frame). */
@@ -8015,6 +8009,12 @@ static StereoPair s_stereo_pair[2];
 static StereoPair s_stereo_parked;
 static uint64_t s_stereo_parked_lease,s_stereo_parked_next=1;
 static int s_stereo_current, s_stereo_valid, s_stereo_mode;
+
+int gl_renderer_vertical_reveal_limit(void) {
+    if (!s_raster_ok || s_gl_max_dim <= 0 || s_stereo_mode || s_hiw) return 0;
+    const int room = s_gl_max_dim / alloc_scale_for(s_out_scale) - VRAM_H;
+    return room > VRAM_H * 2 ? VRAM_H / 2 : room > 0 ? room / 4 : 0;
+}
 static int s_local_pair_wide;
 static _Atomic int s_local_pair_canvas;
 static GLuint s_local_shared_tex;

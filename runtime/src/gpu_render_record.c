@@ -177,8 +177,8 @@ static void r_set_draw_offset(int x, int y) {
     op(GRR_SET_DRAW_OFFSET); ints(2, x, y); g_real->set_draw_offset(x, y);
 }
 /* The wide compositor keeps surfaces outside the snapshot. */
-static void r_wide_configure(int w, int offset) {
-    op(GRR_WIDE_CONFIGURE); ints(2, w, offset); g_real->wide_configure(w, offset);
+static void r_wide_configure(int w, int offset, int y_margin, int band_height) {
+    op(GRR_WIDE_CONFIGURE); ints(2, w, offset); g_real->wide_configure(w, offset, y_margin, band_height);
 }
 static void r_wide_set_view(int on, int shift, int left, int right) {
     op(GRR_WIDE_SET_VIEW); ints(4, on, shift, left, right);
