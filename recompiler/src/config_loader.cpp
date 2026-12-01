@@ -1674,9 +1674,12 @@ GameConfig load_game_config(const fs::path& config_path_in) {
                     else if (side == "width") site.side = 2;
                     else if (side == "bias") site.side = 3;
                     else if (side == "range") site.side = 4;
+                    else if (side == "top") site.side = 5;
+                    else if (side == "bottom") site.side = 6;
+                    else if (side == "height") site.side = 7;
                     else
                         throw std::runtime_error(fmt::format(
-                            "{}: [[widescreen.cull.edge]] side must be \"left\", \"right\", \"width\", \"bias\" or \"range\"",
+                            "{}: [[widescreen.cull.edge]] side must be left, right, width, bias, range, top, bottom or height",
                             config_path.string()));
                     const uint32_t op = site.expected >> 26;
                     const uint32_t fn = site.expected & 0x3Fu;
@@ -1687,9 +1690,9 @@ GameConfig load_game_config(const fs::path& config_path_in) {
                         throw std::runtime_error(fmt::format(
                             "{}: [[widescreen.cull.edge]] expected must be ADDI/ADDIU, SUBU or SLTIU",
                             config_path.string()));
-                    if (subu && site.side != 0)
+                    if (subu && site.side != 0 && site.side != 5)
                         throw std::runtime_error(fmt::format(
-                            "{}: [[widescreen.cull.edge]] a SUBU site must be side = \"left\"",
+                            "{}: [[widescreen.cull.edge]] a SUBU site must be left or top",
                             config_path.string()));
                     if (sltiu != (site.side == 4))
                         throw std::runtime_error(fmt::format(
