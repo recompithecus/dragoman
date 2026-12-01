@@ -85,7 +85,7 @@ int main(void) {
 
     sw_renderer_init(native);
     sw_set_draw_area(0, 0, 319, 239);
-    sw_wide_configure(426, 53);
+    sw_wide_configure(426, 53, 0, 0);
     sw_wide_set_target(0);
     draw(0, 0, 0);
     memcpy(reference, native, sizeof(native));

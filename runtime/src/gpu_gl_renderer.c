@@ -3384,13 +3384,12 @@ static void wide_band_scissor_x(int x, int w) {
     glScissor(x * s_out_scale, sy * s_out_scale, w * s_out_scale, sh * s_out_scale);
 }
 static void wide_band_scissor(void) { wide_band_scissor_x(0, g_wide_w); }
-static void wide_uniform_y(GLint uXoff, int enable) {
-    const GLint loc = uXoff == s_tex_uXoff ? s_tex_uYmap : s_geo_uYmap;
+static void wide_uniform_y(GLint loc, int enable) {
     if (g_wide_y_margin)
         p_glUniform2f(loc, enable ? (float)wide_y_offset(s_area_y1) : 0.0f,
                       enable ? 2.0f / (float)wide_height() : 1.0f / 256.0f);
 }
-static void wide_target_begin(int dx, GLint uXoff, GLint uXhalf) {
+static void wide_target_begin(int dx, GLint uXoff, GLint uXhalf, GLint uYmap) {
     if (s_ws_ablate != 3)   /* ablate 3: no FBO rebind (draws land in hr — perf probe) */
         p_glBindFramebuffer(PSXGL_FRAMEBUFFER, g_wide_cur);
     /* Windowed high-resolution mode: the wide surfaces are at s_out_scale while
@@ -3399,14 +3398,14 @@ static void wide_target_begin(int dx, GLint uXoff, GLint uXhalf) {
         p_glUniform1f(uXoff == s_tex_uXoff ? s_tex_uShift : s_geo_uShift, s_shift_hi);
     glViewport(0, 0, g_wide_w * s_out_scale, wide_height() * s_out_scale);
     wide_band_scissor_x(view_pad_left, g_wide_w - view_pad_left - view_pad_right);
-    wide_uniform_y(uXoff, 1);
+    wide_uniform_y(uYmap, 1);
     p_glUniform1f(uXoff, (float)dx);
     p_glUniform1f(uXhalf, (float)g_wide_w / 2.0f);
 }
-static void wide_target_end(GLint uXoff, GLint uXhalf) {
+static void wide_target_end(GLint uXoff, GLint uXhalf, GLint uYmap) {
     if (s_hiw)
         p_glUniform1f(uXoff == s_tex_uXoff ? s_tex_uShift : s_geo_uShift, s_shift_hr);
-    wide_uniform_y(uXoff, 0);
+    wide_uniform_y(uYmap, 0);
     p_glUniform1f(uXoff, 0.0f);
     p_glUniform1f(uXhalf, 512.0f);
     if (s_ws_ablate != 3)
@@ -4339,13 +4338,13 @@ static void flush_tex_batch_impl(void) {
         int dx = wide_dx();
         s_bd_gate = s_tb_gate;              /* this batch is uniform-gate (flushed on change) */
         gl_perf_mirror_begin();
-        wide_target_begin(dx, s_tex_uXoff, s_tex_uXhalf);
+        wide_target_begin(dx, s_tex_uXoff, s_tex_uXhalf, s_tex_uYmap);
         wide_set_bd_scale(s_tex_uXscale, s_tex_uXcenter);
         depth_apply_ex(dmode, 1);
         if (s_ws_ablate != 2) tex_batch_draw_passes(nverts, semi);
         depth_restore_ex(dmode, 1, nverts);
         wide_clear_bd_scale(s_tex_uXscale, s_tex_uXcenter);
-        wide_target_end(s_tex_uXoff, s_tex_uXhalf);
+        wide_target_end(s_tex_uXoff, s_tex_uXhalf, s_tex_uYmap);
         gl_perf_mirror_end();
     }
     hr_end();
@@ -4472,13 +4471,13 @@ static void flush_flat_batch_impl(void) {
         int dx = wide_dx();
         s_bd_gate = s_fb_gate;
         gl_perf_mirror_begin();
-        wide_target_begin(dx, s_geo_uXoff, s_geo_uXhalf);
+        wide_target_begin(dx, s_geo_uXoff, s_geo_uXhalf, s_geo_uYmap);
         wide_set_bd_scale(s_geo_uXscale, s_geo_uXcenter);
         depth_apply_ex(dmode, 0);
         if (s_ws_ablate != 2) BCLS_DRAW(semi, dmode, mask, s_mask_check, b3d, glDrawArrays(fmode, 0, nverts));
         depth_restore_ex(dmode, 0, nverts);
         wide_clear_bd_scale(s_geo_uXscale, s_geo_uXcenter);
-        wide_target_end(s_geo_uXoff, s_geo_uXhalf);
+        wide_target_end(s_geo_uXoff, s_geo_uXhalf, s_geo_uYmap);
         gl_perf_mirror_end();
     }
     hr_end();
@@ -4873,11 +4872,11 @@ static void gpu_geometry(GLenum mode, const int *xs, const int *ys,
             int dx = wide_dx();
             s_bd_gate = bd_prim_gate(xs, n, 0);
             gl_perf_mirror_begin();
-            wide_target_begin(dx, s_geo_uXoff, s_geo_uXhalf);
+            wide_target_begin(dx, s_geo_uXoff, s_geo_uXhalf, s_geo_uYmap);
             wide_set_bd_scale(s_geo_uXscale, s_geo_uXcenter);
             if (s_ws_ablate != 2) BCLS_DRAW(semi, 0, (int)s_mask_set, s_mask_check, -1, glDrawArrays(draw_mode, 0, draw_n));
             wide_clear_bd_scale(s_geo_uXscale, s_geo_uXcenter);
-            wide_target_end(s_geo_uXoff, s_geo_uXhalf);
+            wide_target_end(s_geo_uXoff, s_geo_uXhalf, s_geo_uYmap);
             gl_perf_mirror_end();
         }
         hr_end();
@@ -5153,7 +5152,7 @@ static void wide_flat_rect_direct(int wx, int y, int ww, int h, uint16_t c, int 
     if (semi >= 0) apply_psx_blend(semi); else glDisable(GL_BLEND);
     mask_stencil(s_mask_set);
     p_glUseProgram(s_geo_prog);
-    wide_uniform_y(s_geo_uXoff, 1);
+    wide_uniform_y(s_geo_uYmap, 1);
     if (s_hiw) p_glUniform1f(s_geo_uShift, s_shift_hi);
 
     p_glUniform1f(s_geo_uXoff, 0.0f);
@@ -5163,7 +5162,7 @@ static void wide_flat_rect_direct(int wx, int y, int ww, int h, uint16_t c, int 
     p_glBufferData(PSXGL_ARRAY_BUFFER, sizeof verts, verts, PSXGL_STREAM_DRAW);
     BCLS_DRAW(semi, 0, (int)s_mask_set, s_mask_check, 0, glDrawArrays(GL_TRIANGLES, 0, 6));
     if (s_hiw) p_glUniform1f(s_geo_uShift, s_shift_hr);
-    wide_uniform_y(s_geo_uXoff, 0);
+    wide_uniform_y(s_geo_uYmap, 0);
     p_glUniform1f(s_geo_uXoff, 0.0f);
     p_glUniform1f(s_geo_uXhalf, 512.0f);
     p_glBindFramebuffer(PSXGL_FRAMEBUFFER, s_hr_fbo);
