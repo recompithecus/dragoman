@@ -218,6 +218,7 @@ int  psx_ws_x_margin(void);
  * anchor (and in squash mode); a left/right anchor puts the whole reveal on
  * one side and 0 on the other. Right-edge cull sites take _right, left-edge
  * ones _left. */
+int  psx_ws_y_margin(void);
 int  psx_ws_x_margin_left(void);
 int  psx_ws_x_margin_right(void);
 /* [widescreen] nw_anchor: 0 centre (default), 1 left, 2 right. */

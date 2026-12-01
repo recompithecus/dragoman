@@ -400,6 +400,11 @@ edge = [
   `SUBU` (side `left`) or `SLTIU` (side `range`). `bias` (`+= left`) and
   `range` (`+= left+right`) are the two halves of the unsigned bias+range
   keep-alive idiom `(x - camX + K) <u W` — alive iff `-K <= x-camX < W-K`.
+- For a symmetric vertical reveal, guarded `ADDI`/`ADDIU` sites may also use
+  `top` (subtract one margin), `bottom` (add one margin), or `height` (add both
+  margins to a span measured from an already widened top bound). A `SUBU`
+  site may use `top`. These deltas are zero without vertical reveal. Overlay
+  ABI v23 forwards the configured vertical margin to overlay-resident code.
 - Full-word guarded: an overlay entry applies only where the stage's code holds
   exactly that instruction; the same VA may be listed once per variant word.
 - Identity at 4:3 (both margins 0). Native generated code, overlay shards and

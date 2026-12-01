@@ -911,6 +911,9 @@ std::string CodeGenerator::translate_instruction(uint32_t addr, uint32_t instr) 
             site.side == 0 ? "- (uint32_t)psx_ws_x_margin_left()"
           : site.side == 1 ? "+ (uint32_t)psx_ws_x_margin_right()"
           : site.side == 3 ? "+ (uint32_t)psx_ws_x_margin_left()"
+          : site.side == 5 ? "- (uint32_t)psx_ws_y_margin()"
+          : site.side == 6 ? "+ (uint32_t)psx_ws_y_margin()"
+          : site.side == 7 ? "+ (uint32_t)(2 * psx_ws_y_margin())"
                            : "+ (uint32_t)(psx_ws_x_margin_left() + psx_ws_x_margin_right())";
         if (opcode == 0x0B) {   // sltiu (side "range"): unsigned width test
             return fmt::format("{} = ({} < (uint32_t)((int32_t){} {})) ? 1u : 0u;  /* ws cull edge range */{}",
@@ -3161,6 +3164,7 @@ void CodeGenerator::emit_runtime_externs(std::ostream& ss) const {
     ss << "extern void psx_ws_sprite_tag(CPUState* cpu);  /* widescreen prim tag (gpu.c) */\n";
     ss << "extern void psx_ws_mmx6_bg_stage_init(void);    /* ws 2D stage reveal invalidation (gpu.c) */\n";
     ss << "extern int  psx_ws_x_margin(void);  /* widescreen cull-margin term (gpu.c) */\n";
+    ss << "extern int  psx_ws_y_margin(void);\n";
     ss << "extern int  psx_ws_x_margin_left(void);   /* per-side reveal margins ([widescreen] nw_anchor) */\n";
     ss << "extern int  psx_ws_x_margin_right(void);\n";
     ss << "extern int32_t psx_ws_player_x_bound(int32_t vanilla);  /* typed gameplay X bound */\n";

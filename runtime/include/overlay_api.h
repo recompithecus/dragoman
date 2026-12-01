@@ -90,7 +90,8 @@
  *      preamble's psx_ws_cull_* helpers and the [[widescreen.cull.edge]]
  *      emits (psx_ws_x_margin_left/right in overlay-resident code) use them.
  *      NULL falls back to the symmetric ws_x_margin (centred anchor). */
-#define PSX_OVERLAY_ABI_VERSION 22
+/* v23: configured vertical reveal for guarded screen-edge sites. */
+#define PSX_OVERLAY_ABI_VERSION 23
 
 /* Process-lifetime overlay candidate capacity.  Every accepted manifest F
  * record consumes one slot, even when another DLL carries an identical
@@ -301,6 +302,7 @@ typedef struct {
      * NULL = symmetric (both sides equal ws_x_margin). */
     int  (*ws_x_margin_left)(void);
     int  (*ws_x_margin_right)(void);
+    int  (*ws_y_margin)(void);
 } OverlayCallbacks;
 
 #ifdef __cplusplus
