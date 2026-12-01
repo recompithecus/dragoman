@@ -1292,6 +1292,16 @@ Reserved future fields:
 - `default_disc_path` — game runtimes can pre-mount a disc
 - `default_game_root` — for sibling-junction setups
 
+### Host refresh divisor (launch override)
+
+Set `PSX_HOST_REFRESH_DIVISOR=1` to align the wall pacer to an integer number
+of display refreshes per guest frame (for example two at 120 Hz for NTSC).
+This is off by default. The existing 1:1 policy is unchanged. Higher ratios
+require normal VSync, no frame interpolation, no mod-owned VBlank rate, and
+an approximately exact match (0.11%, allowing NTSC's fractional rate).
+This changes only the wall-clock frame period: it does not alter guest video
+clocks or insert frames. The driver still uses its normal swap interval.
+
 ## Timing block (`[timing]`)
 
 Title constants. They live in the game's `game.toml`, are never written to

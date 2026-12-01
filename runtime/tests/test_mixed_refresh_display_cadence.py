@@ -30,7 +30,7 @@ require(
     "host-refresh matching must compare against guest cadence, not effective host period",
 )
 require(
-    "g_frame_period_ms = g_guest_frame_period_ms;\n    if (host_refresh_matches_guest_cadence())",
+    "g_frame_period_ms = g_guest_frame_period_ms;\n    if (const int divisor = host_refresh_matches_guest_cadence())",
     "mismatched display probes must restore guest pacing before deciding vsync ownership",
 )
 require(
