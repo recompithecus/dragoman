@@ -198,6 +198,14 @@ void psx_mod_tag_hud_primitive(uint32_t primitive, int edge);
  * Unlike the legacy role tag above, zero explicitly protects centred text
  * from automatic layout transforms. Word immediately before the GP0 colour
  * command; for a compound E1+SPRT packet this is its E1 word (P_TAG+4). */
+enum PsxModHudAnchor {
+    PSX_MOD_HUD_TOP_LEFT = 0x40,
+    PSX_MOD_HUD_TOP_CENTER = 0x41,
+    PSX_MOD_HUD_TOP_RIGHT = 0x42,
+    PSX_MOD_HUD_BOTTOM_LEFT = 0x50,
+    PSX_MOD_HUD_BOTTOM_CENTER = 0x51,
+    PSX_MOD_HUD_BOTTOM_RIGHT = 0x52
+};
 void psx_mod_anchor_hud_primitive(uint32_t primitive, int edge);
 /* Screen-space masks identified by their title's producer, P_TAG addresses.
  * Flat panels extend only their exterior boundaries. Radial flat/Gouraud

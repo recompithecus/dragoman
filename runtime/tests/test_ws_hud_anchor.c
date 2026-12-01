@@ -22,6 +22,16 @@ int main(void) {
 
     ws_hud_anchor_clear(tags, WS_HUD_ANCHOR_TABLE_SIZE);
     make_guard(&guard, packet, 4u);
+    ws_hud_anchor_insert(tags, WS_HUD_ANCHOR_TABLE_SIZE, 0x1000,
+                         WS_HUD_TOP_CENTER - 1, &guard, 5);
+    int y = 0, x = 0;
+    assert(ws_hud_anchor_lookup_result_axes(tags, WS_HUD_ANCHOR_TABLE_SIZE, 0x1000,
+        packet, 4, 6, &x, NULL, &y) == WS_HUD_ANCHOR_HIT);
+    assert(x == -1 && y == -1);
+    assert(ws_hud_anchor_lookup_result_axes(tags, WS_HUD_ANCHOR_TABLE_SIZE, 0x1000,
+        packet, 4, 8, &x, NULL, &y) == WS_HUD_ANCHOR_STALE);
+    ws_hud_anchor_clear(tags, WS_HUD_ANCHOR_TABLE_SIZE);
+
 
     assert(ws_hud_anchor_native_delta(0, 53, -1) == 0);
     assert(ws_hud_anchor_native_delta(1, 0, 1) == 0);

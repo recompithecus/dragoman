@@ -51,6 +51,14 @@ grouping runs. Tests: `ws_reveal_edge_test` (geometry, admission, tag
 storage) and `ws_reveal_edge_exec_test` (real GP0 handlers, guard, expiry,
 4:3, reset and state load, render-pass checkpoints, squash mode).
 
+With vertical reveal configured, the existing HUD anchor also accepts
+`PSX_MOD_HUD_TOP_LEFT`, `PSX_MOD_HUD_TOP_CENTER`, `PSX_MOD_HUD_TOP_RIGHT`,
+and the corresponding `PSX_MOD_HUD_BOTTOM_*` values. They keep all pieces of
+a widget at the same offset. A completed, tagged flat mask with full native
+width and a top/bottom edge at the native boundary can cover the new rows;
+interior strips and slanted quads are not changed. Native/FMV presentation
+and the existing signed X anchors (`-1`, `0`, `1`) keep their prior behavior.
+
 Radial scale must be finite and between 1 and 64. Derive it from the
 producer's authored geometry and pixel aspect; scale both feathered and
 solid rings together. The original transition timer remains authoritative.
