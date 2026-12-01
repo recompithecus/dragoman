@@ -129,6 +129,8 @@ int psx_mod_set_adaptive_display_aspect(uint32_t max_numerator,
                                         uint32_t max_denominator);
 /* Follow the drawable with a centered square-pixel 320x240 native canvas. */
 void psx_mod_enable_drawable_hor_plus(void);
+/* Choose whether the title's classified HUD packets follow picture edges. */
+void psx_mod_widescreen_hud_position(int edges, int dock_top);
 
 /*
  * Select a present-time video filter by its config token ("none", "sharp",

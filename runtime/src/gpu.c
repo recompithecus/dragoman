@@ -2290,9 +2290,18 @@ static int ws_nw_left_hud_packet(void) {
     int matched = a >= ws_nw_left_hud_packet_lo && a < ws_nw_left_hud_packet_hi;
     return matched;
 }
+static int ws_nw_hud_picture_edges = 1;
+static int ws_nw_hud_dock_top;
+void psx_mod_widescreen_hud_position(int edges, int dock_top) {
+    ws_nw_hud_picture_edges = !!edges;
+    ws_nw_hud_dock_top = !!dock_top;
+}
+static int32_t ws_nw_hud_shift_y(void) {
+    return ws_nw_hud_picture_edges && ws_nw_hud_dock_top && ws_nw_left_hud_packet()
+        ? -ws_draw_vertical_margin() : 0;
+}
 static int32_t ws_nw_hud_shift(int32_t x, int32_t w) {
-    if (!ws_native_wide_active()) return 0;
-    if (ws_nw_extra() <= 0) return 0;
+    if (!ws_native_wide_active() || ws_nw_extra() <= 0) return 0;
     const int in_hud = ws_nw_left_hud_packet();
     if (in_hud && ws_early_void && (ws_void_frame != (uint32_t)s_frame_count ||
                                     ws_void_band != draw_area_top)) {
@@ -2302,7 +2311,7 @@ static int32_t ws_nw_hud_shift(int32_t x, int32_t w) {
         gl_renderer_mask_void_before_hud((int)draw_area_top,
                                          (int)(draw_area_bottom - draw_area_top + 1));
     }
-    if (!in_hud && !ws_nw_hud_corners) return 0;
+    if (!ws_nw_hud_picture_edges || (!in_hud && !ws_nw_hud_corners)) return 0;
     /* Sprite-tag titles (anchor configured): HUD ≡ UNTAGGED rect-family prims
      * — the same discriminator the squash path's hud_sprt_squash used. Tagged
      * prims are character billboards positioned from their GTE anchor; they
@@ -2322,7 +2331,7 @@ static int32_t ws_nw_hud_shift(int32_t x, int32_t w) {
 /* Re-anchor every X coordinate of a HUD polygon as one rigid composite. The
  * command-source filter above is what makes this safe for pure-2D titles: only
  * the game's dedicated HUD packet arena reaches here, never world polygons. */
-static void ws_nw_hud_shift_vertices(int32_t *vx, int count) {
+static void ws_nw_hud_shift_vertices(int32_t *vx, int32_t *vy, int count) {
     if (count <= 0) return;
     /* Sprite-tag titles: polygon/line prims are the GTE world and the tagged
      * character billboards, never HUD — only the rect-family sites (which
@@ -2334,7 +2343,9 @@ static void ws_nw_hud_shift_vertices(int32_t *vx, int count) {
         if (vx[i] > hi) hi = vx[i];
     }
     int32_t d = ws_nw_hud_shift(lo, hi - lo);
-    if (d) for (int i = 0; i < count; i++) vx[i] += d;
+    const int32_t dy = ws_nw_hud_shift_y();
+    if (d || dy)
+        for (int i = 0; i < count; i++) { vx[i] += d; vy[i] += dy; }
 }
 
 /* ---- Native-wide full-frame 2D backdrop stretch ([widescreen] nw_backdrop) ---
@@ -3519,7 +3530,7 @@ static void gp0_exec_mono_tri(void) {
         parse_vertex(gp0_cmd_buf[1 + i], &vx[i], &vy[i]);
     }
     if (psx_gpu_triangle_oversize(vx, vy, 0, 1, 2)) return;
-    ws_nw_hud_shift_vertices(vx, 3);
+    ws_nw_hud_shift_vertices(vx, vy, 3);
     for (int i = 0; i < 3; i++) {
         vx[i] += draw_offset_x;
         vy[i] += draw_offset_y;
@@ -3564,7 +3575,7 @@ static void gp0_exec_mono_quad(void) {
         return;
     }
     ws_nw_backdrop_stretch_quad(vx, vy);   /* full-frame 2D backdrop stretch (no-op else) */
-    ws_nw_hud_shift_vertices(vx, 4);
+    ws_nw_hud_shift_vertices(vx, vy, 4);
     for (int i = 0; i < 4; i++) {
         vx[i] += draw_offset_x;
         vy[i] += draw_offset_y;
@@ -3616,7 +3627,7 @@ static void gp0_exec_shaded_tri(void) {
         parse_vertex(gp0_cmd_buf[1 + i * 2], &vx[i], &vy[i]);
     }
     if (psx_gpu_triangle_oversize(vx, vy, 0, 1, 2)) return;
-    ws_nw_hud_shift_vertices(vx, 3);
+    ws_nw_hud_shift_vertices(vx, vy, 3);
     for (int i = 0; i < 3; i++) {
         vx[i] += draw_offset_x;
         vy[i] += draw_offset_y;
@@ -3651,7 +3662,7 @@ static void gp0_exec_shaded_quad(void) {
     int rej_b = psx_gpu_triangle_oversize(vx, vy, 2, 1, 3);
     if (rej_a && rej_b) return;
     ws_nw_backdrop_stretch_quad(vx, vy);   /* full-frame 2D backdrop stretch (sky gradient; no-op else) */
-    ws_nw_hud_shift_vertices(vx, 4);
+    ws_nw_hud_shift_vertices(vx, vy, 4);
     for (int i = 0; i < 4; i++) {
         vx[i] += draw_offset_x;
         vy[i] += draw_offset_y;
@@ -3742,7 +3753,7 @@ static void gp0_exec_textured_tri(void) {
     set_tpage_from_poly(tpage_word);   /* latches even for size-rejected polys */
     if (psx_gpu_triangle_oversize(vx, vy, 0, 1, 2)) return;
 
-    ws_nw_hud_shift_vertices(vx, 3);
+    ws_nw_hud_shift_vertices(vx, vy, 3);
     for (int i = 0; i < 3; i++) {
         vx[i] += draw_offset_x;
         vy[i] += draw_offset_y;
@@ -3794,7 +3805,7 @@ static void gp0_exec_textured_quad(void) {
     }
     ws_auto_ui_transform_quad(vx, vy);
     ws_nw_backdrop_stretch_quad(vx, vy);   /* full-frame 2D backdrop image stretch (no-op else) */
-    ws_nw_hud_shift_vertices(vx, 4);
+    ws_nw_hud_shift_vertices(vx, vy, 4);
 
     for (int i = 0; i < 4; i++) {
         vx[i] += draw_offset_x;
@@ -3878,7 +3889,7 @@ static void gp0_exec_shaded_textured_tri(void) {
     set_tpage_from_poly(tpage_word);   /* latches even for size-rejected polys */
     if (psx_gpu_triangle_oversize(vx, vy, 0, 1, 2)) return;
 
-    ws_nw_hud_shift_vertices(vx, 3);
+    ws_nw_hud_shift_vertices(vx, vy, 3);
     for (int i = 0; i < 3; i++) {
         vx[i] += draw_offset_x;
         vy[i] += draw_offset_y;
@@ -3926,7 +3937,7 @@ static void gp0_exec_shaded_textured_quad(void) {
     if (rej_a && rej_b) return;
 
     ws_auto_ui_transform_quad(vx, vy);
-    ws_nw_hud_shift_vertices(vx, 4);
+    ws_nw_hud_shift_vertices(vx, vy, 4);
     for (int i = 0; i < 4; i++) {
         vx[i] += draw_offset_x;
         vy[i] += draw_offset_y;
@@ -3967,7 +3978,7 @@ static void gp0_exec_mono_line(void) {
     parse_vertex(gp0_cmd_buf[2], &x1, &y1);
     if (psx_gpu_line_oversize(x0, y0, x1, y1)) return;
     int32_t vx[2] = { x0, x1 };
-    ws_nw_hud_shift_vertices(vx, 2);
+    ws_nw_hud_shift_vertices(vx, vy, 2);
     x0 = vx[0]; x1 = vx[1];
     x0 += draw_offset_x; y0 += draw_offset_y;
     x1 += draw_offset_x; y1 += draw_offset_y;
@@ -3989,7 +4000,7 @@ static void gp0_exec_shaded_line(void) {
     parse_vertex(gp0_cmd_buf[3], &x1, &y1);
     if (psx_gpu_line_oversize(x0, y0, x1, y1)) return;
     int32_t vx[2] = { x0, x1 };
-    ws_nw_hud_shift_vertices(vx, 2);
+    ws_nw_hud_shift_vertices(vx, vy, 2);
     x0 = vx[0]; x1 = vx[1];
     x0 += draw_offset_x; y0 += draw_offset_y;
     x1 += draw_offset_x; y1 += draw_offset_y;
@@ -4013,6 +4024,7 @@ static void gp0_exec_mono_rect(void) {
     if (h > 511)  h = 511;
     ws_expand_fullscreen_rect(&x0, y0, &w, h);
     x0 += ws_nw_hud_shift(x0, w);   /* native-wide HUD corner re-anchor (no-op else) */
+    y0 += ws_nw_hud_shift_y();
     x0 += draw_offset_x; y0 += draw_offset_y;
     if (draw_area_out_rect(x0, y0, w, h)) return;
     gr_set_semi_transparency(semi_trans, (int)semi_transparency);
@@ -4056,6 +4068,7 @@ static void gp0_exec_textured_rect(void) {
         }
     }
     x0 += ws_nw_hud_shift(x0, w);   /* native-wide HUD corner re-anchor (no-op else) */
+    y0 += ws_nw_hud_shift_y();
 
     x0 += draw_offset_x; y0 += draw_offset_y;
     {
@@ -4077,6 +4090,7 @@ static void gp0_exec_mono_dot(void) {
     int32_t x, y;
     parse_vertex(gp0_cmd_buf[1], &x, &y);
     x += ws_nw_hud_shift(x, 1);
+    y += ws_nw_hud_shift_y();
     x += draw_offset_x; y += draw_offset_y;
     if (draw_area_out_point(x, y)) return;
     gr_set_semi_transparency(semi_trans, (int)semi_transparency);
@@ -4092,6 +4106,7 @@ static void gp0_exec_textured_8x8(void) {
     parse_vertex(gp0_cmd_buf[1], &x0, &y0);
     int ws_w = ws_sprt_fixed_transform(&x0, y0, 8);
     x0 += ws_nw_hud_shift(x0, 8);   /* native-wide HUD corner re-anchor (no-op else) */
+    y0 += ws_nw_hud_shift_y();
     x0 += draw_offset_x; y0 += draw_offset_y;
     {
         int dw = (ws_w && ws_w != 8) ? ws_w : 8;
@@ -4118,6 +4133,7 @@ static void gp0_exec_mono_8x8(void) {
     int32_t x0, y0;
     parse_vertex(gp0_cmd_buf[1], &x0, &y0);
     x0 += ws_nw_hud_shift(x0, 8);
+    y0 += ws_nw_hud_shift_y();
     x0 += draw_offset_x; y0 += draw_offset_y;
     if (draw_area_out_rect(x0, y0, 8, 8)) return;
     gr_set_semi_transparency(semi_trans, (int)semi_transparency);
@@ -4136,6 +4152,7 @@ static void gp0_exec_textured_16x16(void) {
      * a stale ring slot; suppressing here caused the stage-start black flicker. */
     int ws_w = ws_sprt_fixed_transform(&x0, y0, 16);
     x0 += ws_nw_hud_shift(x0, 16);   /* native-wide HUD corner re-anchor (no-op else) */
+    y0 += ws_nw_hud_shift_y();
     x0 += draw_offset_x; y0 += draw_offset_y;
     int u0 = gp0_cmd_buf[2] & 0xFF;
     int v0 = (gp0_cmd_buf[2] >> 8) & 0xFF;
