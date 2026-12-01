@@ -81,6 +81,7 @@
 #include "gpu_fmv_hd.h"
 #include "gpu_gl_renderer.h"
 #include "ws_vertical_reveal.h"
+#include "native_canvas_scale.h"
 #include "presentation_gpu.h"
 #include "video_telemetry.h"
 #include "gpu_hd_textures.h"
@@ -5998,6 +5999,11 @@ static void present_set_scanline(GLint uOn, GLint uStr, GLint uLines,
  * aspect is configured the 4:3 frame is stretched into it — paired with the
  * GTE X-squash (gte_set_display_aspect) this nets a wider field of view. */
 static int s_aspect_num = 4, s_aspect_den = 3;
+static int s_native_canvas_pixel_scale;
+void gl_renderer_set_native_canvas_pixel_scale(int policy) {
+    GL_RT_SYNC("native_canvas_pixel_scale");
+    s_native_canvas_pixel_scale = policy;
+}
 
 void gl_renderer_set_display_aspect(int num, int den) {
     GL_RT_SYNC("set_display_aspect");
@@ -6475,6 +6481,10 @@ int gl_renderer_texture_banks_supported(void) {
     return s_raster_ok && !s_hd_native_authority &&
            (!s_cpu_auth_dual || (psx_mod_netplay_is_active() &&
                                 psx_mod_netplay_requires_texture_banks()));
+}
+
+int gl_renderer_native_canvas_width_limit(void) {
+    return s_raster_ok ? psx_gl_max_wide_width(alloc_scale_for(s_out_scale), s_gl_max_dim) : 0;
 }
 
 int gl_renderer_fit_wide_aspect(int disp_w, int *num, int *den) {
@@ -10262,7 +10272,7 @@ static int present_wide_fbo_impl(int disp_x, int disp_y, int disp_h, int linear)
      * sidecar here would duplicate one flat view and discard that pair. */
     if (s_stereo_mode == 2 && stereo_present(gpu_ws_display_width(), disp_h))
         return 1;
-    if (!g_wide_y_margin && !s_native_surface_enabled && s_force_present_remaining <= 0 &&
+    if (!g_wide_y_margin && !s_native_canvas_pixel_scale && !s_native_surface_enabled && s_force_present_remaining <= 0 &&
         s_last_present_path == GL_PRES_WIDE &&
         s_last_dx == disp_x && s_last_dy == disp_y &&
         s_last_dw == g_wide_w && s_last_dh == disp_h &&
@@ -10282,10 +10292,29 @@ static int present_wide_fbo_impl(int disp_x, int disp_y, int disp_h, int linear)
     int lx, ly, lw, lh;
     const int ypad = disp_h == g_wide_band_height && (disp_y == 0 || disp_y == disp_h)
         ? g_wide_y_margin : 0;
-    const int src_y = disp_y + wide_y_offset(disp_y) - ypad;
-    const int src_h = disp_h + 2 * ypad;
+    int src_y = disp_y + wide_y_offset(disp_y) - ypad;
+    int src_h = disp_h + 2 * ypad;
     if (ypad) letterbox_rect_aspect(ww, wh, disp_h * 4, src_h * 3, &lx, &ly, &lw, &lh);
     else letterbox_rect(ww, wh, &lx, &ly, &lw, &lh);
+    if (s_native_canvas_pixel_scale) {
+        const int nw = gpu_ws_display_width();
+        if (nw * 3 == disp_h * 4) {
+            letterbox_rect_aspect(ww, wh, g_wide_w, src_h, &lx, &ly, &lw, &lh);
+            if (s_native_canvas_pixel_scale == PSX_MOD_NATIVE_CANVAS_INTEGER) {
+                const PsxIntegerCanvas plan = psx_integer_canvas(ww, wh, nw, disp_h,
+                                                                g_wide_w, src_h);
+                if (plan.scale && plan.width == g_wide_w) {
+                    src_y += (src_h - plan.height + 1) / 2;
+                    src_h = plan.height;
+                    lw = plan.width * plan.scale;
+                    lh = plan.height * plan.scale;
+                    lx = (ww - lw) / 2;
+                    ly = (wh - lh) / 2;
+                }
+            }
+            linear = 0;
+        }
+    }
     wide_blit_center(fbo, disp_x, disp_y, disp_h);   /* fast-path: authoritative centre */
 
     p_glBindFramebuffer(PSXGL_DRAW_FRAMEBUFFER, 0);

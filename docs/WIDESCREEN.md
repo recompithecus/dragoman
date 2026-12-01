@@ -205,6 +205,15 @@ at 0 and one native display height, keeping their revealed rows disjoint.
 Other draw rectangles keep their own scissor. Windowed high-resolution tiles,
 stereo, netplay and the non-GL paths keep horizontal-only adaptive behavior.
 
+The trusted title plugin can select an adaptive pixel policy with
+`psx_mod_set_native_canvas_pixel_scale()`. The default leaves mastering and
+filtering unchanged. Sharp fit uses nearest-neighbor output at the native
+wide canvas aspect. Integer picks the largest whole output scale that can
+hold the original canvas, then reveals more native pixels at that scale.
+The cap still applies; spare drawable pixels are black, and when a native
+frame cannot fit, Integer uses sharp fit. These policies apply to square-
+pixel native gameplay; FMV and regular UI keep their authored path.
+
 The native-wide draw-area early-out correction was independently identified
 and contributed by **OpokXeno** in
 [PR #73](https://github.com/mstan/psxrecomp/pull/73). The landed variant keeps

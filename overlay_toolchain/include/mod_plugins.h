@@ -338,6 +338,12 @@ int psx_mod_set_fixed_display_aspect(uint32_t numerator,
  * The current fixed aspect continues to shape the initial game window, so a
  * plugin may select that first with psx_mod_set_fixed_display_aspect().
  */
+enum PsxModNativeCanvasScale {
+    PSX_MOD_NATIVE_CANVAS_DEFAULT = 0,
+    PSX_MOD_NATIVE_CANVAS_SHARP_FIT = 1,
+    PSX_MOD_NATIVE_CANVAS_INTEGER = 2
+};
+int psx_mod_set_native_canvas_pixel_scale(int policy);
 int psx_mod_set_adaptive_display_aspect(uint32_t max_numerator,
                                         uint32_t max_denominator);
 /*

@@ -94,6 +94,8 @@ extern "C" uint32_t g_guest_last_store_addr, g_guest_last_store_val;
 #include "gpu_render.h"
 #include "gpu_gl_renderer.h"
 #include "ws_vertical_reveal.h"
+#include "native_canvas_scale.h"
+#include "gl_scale_limits.h"
 #include "render_pass.h"
 /* Declarations only: STB_IMAGE_IMPLEMENTATION lives in psx_window_icon.cpp. */
 #define STBI_NO_STDIO
@@ -1689,6 +1691,13 @@ static double        g_fov_scale = 1.0;
  * aspect, clamped to 4:3..the widest mode offered by the title. */
 static bool          g_ws_adaptive_view = false;
 static int           g_ws_adaptive_max_num = 16;
+static int g_ws_native_canvas_scale = PSX_MOD_NATIVE_CANVAS_DEFAULT;
+extern "C" int psx_mod_set_native_canvas_pixel_scale(int policy) {
+    if (policy < PSX_MOD_NATIVE_CANVAS_DEFAULT || policy > PSX_MOD_NATIVE_CANVAS_INTEGER) return 0;
+    g_ws_native_canvas_scale = policy;
+    gl_renderer_set_native_canvas_pixel_scale(policy);
+    return 1;
+}
 static int           g_ws_adaptive_max_den = 9;
 static bool ensure_sdl_pixel_buf_capacity(size_t pixels) {
     if (pixels <= sdl_pixel_buf_capacity) return true;
@@ -1886,6 +1895,8 @@ static void reset_mod_owned_presentation(void) {
     g_ws_adaptive_view = false;
     g_ws_adaptive_max_num = 16;
     g_ws_adaptive_max_den = 9;
+    if (g_ws_native_canvas_scale)
+        psx_mod_set_native_canvas_pixel_scale(PSX_MOD_NATIVE_CANVAS_DEFAULT);
     gpu_ws_set_auto_ui_proportional(g_ws_auto_ui_proportional_cfg ? 1 : 0);
     psx_mod_set_world_scene_predicate(nullptr);
     gpu_ws_set_native_scene_predicate(nullptr);
@@ -2181,6 +2192,8 @@ static void netplay_local_viewport_projection_aspect(
 }
 
 static bool g_ws_vertical_reveal_cfg = false;
+static int g_ws_adaptive_width = 0;
+static int g_ws_projection_width = 0;
 static int g_ws_adaptive_y_margin = 0;
 static int g_ws_adaptive_band_height = 0;
 static int g_ws_projection_y_margin = 0;
@@ -2196,6 +2209,7 @@ static void refresh_widescreen_projection() {
         g_ws_projection_mode = -1;
         gte_set_display_aspect(4, 3);
         gpu_ws_set_vertical_reveal(0, 0);
+        gpu_ws_set_adaptive_native_width(0);
         gpu_ws_configure(4, 3, g_ws_anchor_addr, 0, 0);
     }
     /* VR FOV: scale the GTE projection distance H (fov = 2*atan(w/(2H))).
@@ -2220,6 +2234,7 @@ static void refresh_widescreen_projection() {
      * widescreen is a netplay peer's own-view presentation. */
     const int y_margin = native_wide && g_ws_adaptive_view ? g_ws_adaptive_y_margin : 0;
     const int band_height = y_margin ? g_ws_adaptive_band_height : 0;
+    const int native_width = native_wide && g_ws_adaptive_view ? g_ws_adaptive_width : 0;
     const int mode = (wide || y_margin) ? (native_wide ? 2 : (gpu_ws_local_view_only() ? 0 : 1))
                           : 0;
     int proj_num = g_video_aspect_num;
@@ -2233,13 +2248,16 @@ static void refresh_widescreen_projection() {
         proj_num == g_ws_projection_num &&
         proj_den == g_ws_projection_den &&
         y_margin == g_ws_projection_y_margin &&
-        band_height == g_ws_projection_band_height) {
+        band_height == g_ws_projection_band_height &&
+        native_width == g_ws_projection_width) {
         return;
     }
 
     g_ws_projection_y_margin = y_margin;
     g_ws_projection_band_height = band_height;
     gpu_ws_set_vertical_reveal(y_margin, band_height);
+    g_ws_projection_width = native_width;
+    gpu_ws_set_adaptive_native_width(native_width);
     g_ws_projection_mode = mode;
     g_ws_projection_num = proj_num;
     g_ws_projection_den = proj_den;
@@ -2259,7 +2277,9 @@ static void update_adaptive_widescreen() {
     const int vertical_limit = g_ws_vertical_reveal_cfg &&
         gr_backend() == GR_BACKEND_OPENGL && g_ws_native_wide && !psx_netplay_active()
         ? gl_renderer_vertical_reveal_limit() : 0;
-    if (vertical_limit > 0) SDL_GL_GetDrawableSize(sdl_window, &width, &height);
+    const bool native_canvas = g_ws_native_canvas_scale != PSX_MOD_NATIVE_CANVAS_DEFAULT &&
+        gr_backend() == GR_BACKEND_OPENGL && g_ws_native_wide && !psx_netplay_active();
+    if (vertical_limit > 0 || native_canvas) SDL_GL_GetDrawableSize(sdl_window, &width, &height);
     else SDL_GetWindowSize(sdl_window, &width, &height);
     if (width <= 0 || height <= 0) return;
     /* A local pair consumes two physical viewports. The title's projection
@@ -2267,6 +2287,7 @@ static void update_adaptive_widescreen() {
     if(gl_renderer_local_pair_presentation_active())width/=2;
 
     int num = width, den = height;
+    g_ws_adaptive_width = 0;
     g_ws_adaptive_y_margin = g_ws_adaptive_band_height = 0;
     /* A nominal 4:3 client can be one physical pixel wider after fractional-DPI
      * conversion (for example 960x720 -> 2161x1620 at 225%).  Keep that
@@ -2302,6 +2323,32 @@ static void update_adaptive_widescreen() {
      * refused. */
     if (g_ws_native_wide && (int64_t)num * 3 > (int64_t)den * 4)
         gl_renderer_fit_wide_aspect(gpu_ws_display_width(), &num, &den);
+    if (native_canvas && g_ws_native_canvas_scale == PSX_MOD_NATIVE_CANVAS_INTEGER) {
+        GpuDisplayInfo di;
+        gpu_get_display_info(&di);
+        if (!di.depth24 && di.width > 0 && di.height > 0 && di.width * 3u == di.height * 4u) {
+            const int gl_cap_w = gl_renderer_native_canvas_width_limit();
+            const int cap_w = g_ws_adaptive_max_num > 0 && g_ws_adaptive_max_den > 0
+                ? std::min(gl_cap_w, psx_gl_native_wide_width(di.width,
+                      g_ws_adaptive_max_num, g_ws_adaptive_max_den)) : gl_cap_w;
+            const auto plan = psx_integer_canvas(width, height, di.width, di.height,
+                std::max(cap_w, (int)di.width), di.height + 2 * vertical_limit);
+            /* Don't override signed scroll math; only select the native-wide
+             * viewport geometry. An odd final pixel belongs to the far edge. */
+            if (plan.scale) {
+                g_ws_adaptive_width = plan.width;
+                g_ws_adaptive_y_margin = (plan.height - di.height + 1) / 2;
+                g_ws_adaptive_band_height = g_ws_adaptive_y_margin ? di.height : 0;
+                if (plan.width > di.width) {
+                    num = plan.width * 4;
+                    den = di.width * 3;
+                    int divisor = aspect_gcd(num, den);
+                    num /= divisor;
+                    den /= divisor;
+                }
+            }
+        }
+    }
     if (num == g_video_aspect_num && den == g_video_aspect_den) return;
 
     g_video_aspect_num = num;
@@ -11230,7 +11277,7 @@ static NetplayVblankEpilogue sdl_vblank_present_body(void) {
         if (wide_present) {
             present_w = local_viewport_wide
                 ? (uint32_t)gpu_ws_netplay_local_viewport_width()
-                : (w + (uint32_t)ws_nw_extra());
+                : (uint32_t)ws_nw_present_width();
         }
 
         /* The software wide readback can exceed the canonical 640px staging

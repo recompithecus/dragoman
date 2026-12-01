@@ -488,6 +488,8 @@ void gl_renderer_render_thread_costs(GlRthCosts *out);
  * disp_w is the display width the margins derive from). Returns 1 when it
  * changed num:den; 0, leaving it alone, before init or with no known limit. */
 int gl_renderer_vertical_reveal_limit(void);
+int gl_renderer_native_canvas_width_limit(void);
+void gl_renderer_set_native_canvas_pixel_scale(int policy);
 int gl_renderer_fit_wide_aspect(int disp_w, int *num, int *den);
 
 /* Read the display rect at internal resolution from the hr FBO: (w*S) x (h*S)

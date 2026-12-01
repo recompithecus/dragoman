@@ -591,7 +591,8 @@ int ws_native_wide_active(void) {
  * frame can classify it as gameplay.  Keep that pre-render setup aware of the
  * configured native-wide viewport; presentation itself remains gated by
  * ws_native_wide_active(). */
-static int ws_nw_y_margin, ws_nw_band_height;
+static int ws_nw_y_margin, ws_nw_band_height, ws_nw_adaptive_width;
+void gpu_ws_set_adaptive_native_width(int width) { ws_nw_adaptive_width = width; }
 static int ws_native_wide_configured(void) {
     return ws_mode == 2 && (ws_nw_y_margin > 0 || ws_cfg_num * 3 > ws_cfg_den * 4);
 }
@@ -665,6 +666,8 @@ static int ws_nw_configured_offset(void) {
     int local_offset = 0;
     if (ws_local_viewport_layout(NULL, NULL, NULL, &local_offset))
         return local_offset;
+    if (ws_nw_adaptive_width > (int)ws_disp_w())
+        return (ws_nw_adaptive_width - (int)ws_disp_w()) / 2;
     int64_t numr = (int64_t)3 * ws_cfg_num - (int64_t)4 * ws_cfg_den;
     if (numr <= 0) return 0;
     int w = (int)ws_disp_w();
@@ -755,6 +758,8 @@ int ws_nw_present_width(void) {
     int wide_w = 0;
     if (ws_local_viewport_layout(NULL, NULL, &wide_w, NULL))
         return wide_w;
+    if (ws_nw_adaptive_width > (int)ws_disp_w() && ws_native_wide_active())
+        return ws_nw_adaptive_width;
     return (int)ws_disp_w() + ws_nw_extra();
 }
 
