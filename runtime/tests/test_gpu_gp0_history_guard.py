@@ -397,7 +397,7 @@ void gr_fill_rect(int x, int y, int w, int h, uint16_t color)
 void gr_wide_clear(int x, int y, int h, uint16_t color)
 { (void)x; (void)y; (void)h; (void)color; }
 void gr_wide_disable_target(void) {}
-void gr_wide_configure(int width, int offset) { (void)width; (void)offset; }
+void gr_wide_configure(int width, int offset, int y_margin, int band_height) { (void)width; (void)offset; }
 void gr_wide_set_target(int base) { (void)base; }
 void gr_wide_set_view(int active, int shift, int pad_left, int pad_right)
 { (void)active; (void)shift; (void)pad_left; (void)pad_right; }

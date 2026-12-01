@@ -2212,6 +2212,7 @@ GameConfig load_game_config(const fs::path& config_path_in) {
     uint32_t ws_nw_left_hud_packet_hi = 0;
     bool ws_nw_backdrop = false;
     bool ws_clear_reveal = false;
+    bool ws_vertical_reveal = false;
     bool ws_nw_flat_backdrop = false;
     bool ws_nw_phase_backdrop = false;
     bool ws_nw_textured_edges = false;
@@ -2427,6 +2428,7 @@ GameConfig load_game_config(const fs::path& config_path_in) {
             ws_nw_backdrop = toml::find<bool>(ws, "nw_backdrop");
         if (ws.contains("clear_reveal"))
             ws_clear_reveal = toml::find<bool>(ws, "clear_reveal");
+        ws_vertical_reveal = toml::find_or<bool>(ws, "vertical_reveal", false);
         if (ws.contains("nw_flat_backdrop"))
             ws_nw_flat_backdrop = toml::find<bool>(ws, "nw_flat_backdrop");
         if (ws.contains("nw_phase_backdrop"))
@@ -3124,6 +3126,7 @@ GameConfig load_game_config(const fs::path& config_path_in) {
         /*ws_nw_left_hud_packet_hi*/ ws_nw_left_hud_packet_hi,
         /*ws_nw_backdrop*/        ws_nw_backdrop,
         /*ws_clear_reveal*/       ws_clear_reveal,
+        /*ws_vertical_reveal*/    ws_vertical_reveal,
         /*ws_nw_flat_backdrop*/   ws_nw_flat_backdrop,
         /*ws_nw_phase_backdrop*/  ws_nw_phase_backdrop,
         /*ws_nw_textured_edges*/ ws_nw_textured_edges,

@@ -137,7 +137,7 @@ int main(void) {
     gl_renderer_set_swap_interval(0);
     if (!gl_renderer_init_context(win)) { fprintf(stderr, "SKIP no GL context\n"); return 77; }
     textures();
-    gr_wide_configure(426, 53);
+    gr_wide_configure(426, 53, 0, 0);
     static uint16_t ref[1024 * 512], dith[1024 * 512];
 
     check(gl_renderer_dithering() == 1, "on by default");

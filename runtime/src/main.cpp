@@ -93,6 +93,7 @@ extern "C" uint32_t g_guest_last_store_addr, g_guest_last_store_val;
 #include "gpu_sw_renderer.h"
 #include "gpu_render.h"
 #include "gpu_gl_renderer.h"
+#include "ws_vertical_reveal.h"
 #include "render_pass.h"
 /* Declarations only: STB_IMAGE_IMPLEMENTATION lives in psx_window_icon.cpp. */
 #define STBI_NO_STDIO
@@ -2179,6 +2180,11 @@ static void netplay_local_viewport_projection_aspect(
     *proj_den = (int)d;
 }
 
+static bool g_ws_vertical_reveal_cfg = false;
+static int g_ws_adaptive_y_margin = 0;
+static int g_ws_adaptive_band_height = 0;
+static int g_ws_projection_y_margin = 0;
+static int g_ws_projection_band_height = 0;
 static int g_ws_projection_num = 4;
 static int g_ws_projection_den = 3;
 static int g_ws_projection_mode = -1;
@@ -2189,6 +2195,7 @@ static void refresh_widescreen_projection() {
         g_ws_engaged = false;
         g_ws_projection_mode = -1;
         gte_set_display_aspect(4, 3);
+        gpu_ws_set_vertical_reveal(0, 0);
         gpu_ws_configure(4, 3, g_ws_anchor_addr, 0, 0);
     }
     /* VR FOV: scale the GTE projection distance H (fov = 2*atan(w/(2H))).
@@ -2211,7 +2218,9 @@ static void refresh_widescreen_projection() {
         : (g_ws_native_wide != 0);
     /* Squash changes the GTE projection, which the guest sees: never while
      * widescreen is a netplay peer's own-view presentation. */
-    const int mode = wide ? (native_wide ? 2 : (gpu_ws_local_view_only() ? 0 : 1))
+    const int y_margin = native_wide && g_ws_adaptive_view ? g_ws_adaptive_y_margin : 0;
+    const int band_height = y_margin ? g_ws_adaptive_band_height : 0;
+    const int mode = (wide || y_margin) ? (native_wide ? 2 : (gpu_ws_local_view_only() ? 0 : 1))
                           : 0;
     int proj_num = g_video_aspect_num;
     int proj_den = g_video_aspect_den;
@@ -2222,10 +2231,15 @@ static void refresh_widescreen_projection() {
 
     if (mode == g_ws_projection_mode &&
         proj_num == g_ws_projection_num &&
-        proj_den == g_ws_projection_den) {
+        proj_den == g_ws_projection_den &&
+        y_margin == g_ws_projection_y_margin &&
+        band_height == g_ws_projection_band_height) {
         return;
     }
 
+    g_ws_projection_y_margin = y_margin;
+    g_ws_projection_band_height = band_height;
+    gpu_ws_set_vertical_reveal(y_margin, band_height);
     g_ws_projection_mode = mode;
     g_ws_projection_num = proj_num;
     g_ws_projection_den = proj_den;
@@ -2242,19 +2256,33 @@ static void update_adaptive_widescreen() {
     if (!g_ws_adaptive_view || !sdl_window) return;
 
     int width = 0, height = 0;
-    SDL_GetWindowSize(sdl_window, &width, &height);
+    const int vertical_limit = g_ws_vertical_reveal_cfg &&
+        gr_backend() == GR_BACKEND_OPENGL && g_ws_native_wide && !psx_netplay_active()
+        ? gl_renderer_vertical_reveal_limit() : 0;
+    if (vertical_limit > 0) SDL_GL_GetDrawableSize(sdl_window, &width, &height);
+    else SDL_GetWindowSize(sdl_window, &width, &height);
     if (width <= 0 || height <= 0) return;
     /* A local pair consumes two physical viewports. The title's projection
      * and wide sidecar describe ONE pane; the compositor combines them. */
     if(gl_renderer_local_pair_presentation_active())width/=2;
 
     int num = width, den = height;
+    g_ws_adaptive_y_margin = g_ws_adaptive_band_height = 0;
     /* A nominal 4:3 client can be one physical pixel wider after fractional-DPI
      * conversion (for example 960x720 -> 2161x1620 at 225%).  Keep that
      * rounding pixel in the identity fallback instead of engaging an almost-
      * identity widescreen squash and its cull guard. */
     if ((int64_t)(width - 1) * 3 <= (int64_t)height * 4) {
         num = 4; den = 3;
+        if (vertical_limit > 0 && (int64_t)width * 3 < (int64_t)height * 4) {
+            GpuDisplayInfo di;
+            gpu_get_display_info(&di);
+            if (!di.depth24 && di.height > 0 && di.height <= 256) {
+                g_ws_adaptive_y_margin = ws_vertical_margin(width, height, di.height,
+                                                               vertical_limit);
+                g_ws_adaptive_band_height = g_ws_adaptive_y_margin ? di.height : 0;
+            }
+        }
     } else if (g_ws_adaptive_max_num > 0 && g_ws_adaptive_max_den > 0 &&
                (int64_t)width * g_ws_adaptive_max_den >=
                (int64_t)height * g_ws_adaptive_max_num) {
@@ -20195,6 +20223,7 @@ int main(int argc, char** argv) {
             /* [widescreen] clear_reveal — enable opted-in scene/map-boundary
              * cleanup of synthetic native-wide margins. */
             gpu_ws_set_clear_reveal(gc.ws_clear_reveal ? 1 : 0);
+            g_ws_vertical_reveal_cfg = gc.ws_vertical_reveal;
             gpu_ws_set_cull_guard_pixels(gc.ws_cull_guard_pixels);
             gpu_ws_set_activation_guard_pixels(
                 gc.ws_cull_activation_guard_pixels);

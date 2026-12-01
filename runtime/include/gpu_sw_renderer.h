@@ -126,7 +126,7 @@ void sw_set_draw_offset(int x, int y);
  * framebuffer draws are mirrored into independent wide surfaces keyed by buffer
  * base_x. wide_w<=0 disables. set_target selects/clears the mirror per back
  * buffer; render_wide_display is the present source for the displayed buffer. */
-void sw_wide_configure(int wide_w, int offset);
+void sw_wide_configure(int wide_w, int offset, int y_margin, int band_height);
 void sw_wide_set_view(int enabled, int shift, int pad_left, int pad_right);
 void sw_wide_set_target(int base_x);
 void sw_wide_disable_target(void);

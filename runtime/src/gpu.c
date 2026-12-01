@@ -591,8 +591,9 @@ int ws_native_wide_active(void) {
  * frame can classify it as gameplay.  Keep that pre-render setup aware of the
  * configured native-wide viewport; presentation itself remains gated by
  * ws_native_wide_active(). */
+static int ws_nw_y_margin, ws_nw_band_height;
 static int ws_native_wide_configured(void) {
-    return ws_mode == 2 && ws_cfg_num * 3 > ws_cfg_den * 4;
+    return ws_mode == 2 && (ws_nw_y_margin > 0 || ws_cfg_num * 3 > ws_cfg_den * 4);
 }
 
 
@@ -665,6 +666,7 @@ static int ws_nw_configured_offset(void) {
     if (ws_local_viewport_layout(NULL, NULL, NULL, &local_offset))
         return local_offset;
     int64_t numr = (int64_t)3 * ws_cfg_num - (int64_t)4 * ws_cfg_den;
+    if (numr <= 0) return 0;
     int w = (int)ws_disp_w();
     return (int)((w * numr + (int64_t)4 * ws_cfg_den) /
                  ((int64_t)8 * ws_cfg_den));
@@ -674,6 +676,13 @@ static int ws_nw_offset(void) {
     return ws_nw_configured_offset();
 }
 int gpu_ws_configured_x_reveal(void) { return ws_nw_configured_offset(); }
+void gpu_ws_set_vertical_reveal(int margin, int height) {
+    ws_nw_y_margin = margin;
+    ws_nw_band_height = height;
+}
+int gpu_ws_vertical_reveal(void) {
+    return ws_native_wide_active() ? ws_nw_y_margin : 0;
+}
 int ws_nw_extra(void) { return 2 * ws_nw_offset(); }
 
 static uint32_t ws_view_camera_addr, ws_view_min_addr, ws_view_max_addr, ws_view_active_addr;
@@ -4101,7 +4110,8 @@ static void ws_nw_sync_target(void) {
         gr_wide_set_view(0, 0, 0, 0);
         gr_wide_disable_target(); return;
     }
-    gr_wide_configure(ws_nw_present_width(), ws_nw_offset());
+    gr_wide_configure(ws_nw_present_width(), ws_nw_offset(),
+                      ws_nw_y_margin, ws_nw_band_height);
     int local_base = 0;
     if (ws_local_viewport_draw_target(&local_base)) {
         gr_wide_set_target(local_base);

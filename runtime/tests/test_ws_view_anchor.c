@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ws_view_anchor.h"
+#include "ws_vertical_reveal.h"
 #include "../src/gpu_sw_renderer.c"
 
 int g_ws_bd_stretch_on, g_ws_bd_stretch_pct;
@@ -42,6 +43,14 @@ static void draw(int shift, int pad_left, int pad_right) {
 }
 
 int main(void) {
+    assert(ws_vertical_margin(1600, 1200, 240, 256) == 0);
+    assert(ws_vertical_margin(0, 1200, 240, 256) == 0);
+    assert(ws_vertical_margin(1240, 1080, 240, 256) == 19);
+    assert(ws_vertical_margin(1080, 1920, 240, 256) == 164);
+    assert(ws_vertical_margin(1080, 1920, 240, 64) == 64);
+    /* Two guest draw bands meet exactly at their reveal boundaries. */
+    assert(ws_vertical_band_offset(0, 240, 164) + 240 + 164 ==
+           240 + ws_vertical_band_offset(240, 240, 164) - 164);
     /* Same framing at 32:9 / 64:9 and beyond; finite rooms keep symmetric
      * padding while a full stage transfers the reveal to the available side. */
     const int extras[] = {267, 693, 1600};

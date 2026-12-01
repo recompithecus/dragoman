@@ -487,6 +487,7 @@ void gl_renderer_render_thread_costs(GlRthCosts *out);
  * this context can allocate at its internal scale (psx_gl_fit_wide_aspect;
  * disp_w is the display width the margins derive from). Returns 1 when it
  * changed num:den; 0, leaving it alone, before init or with no known limit. */
+int gl_renderer_vertical_reveal_limit(void);
 int gl_renderer_fit_wide_aspect(int disp_w, int *num, int *den);
 
 /* Read the display rect at internal resolution from the hr FBO: (w*S) x (h*S)

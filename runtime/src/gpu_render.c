@@ -284,8 +284,8 @@ void gr_set_draw_offset(int x, int y)                { g_b->set_draw_offset(x, y
 
 /* Native-wide compositor — present only on backends that supply it. */
 int  gr_wide_supported(void) { return g_b->render_wide_display != 0; }
-void gr_wide_configure(int wide_w, int offset) {
-    if (g_b->wide_configure) g_b->wide_configure(wide_w, offset);
+void gr_wide_configure(int wide_w, int offset, int y_margin, int band_height) {
+    if (g_b->wide_configure) g_b->wide_configure(wide_w, offset, y_margin, band_height);
 }
 void gr_wide_set_view(int enabled, int shift, int pad_left, int pad_right) {
     if (g_b->wide_set_view) g_b->wide_set_view(enabled, shift, pad_left, pad_right);

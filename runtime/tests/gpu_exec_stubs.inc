@@ -430,7 +430,7 @@ void gr_get_draw_area(int *x1, int *y1, int *x2, int *y2) {
 }
 void gr_set_draw_offset(int x, int y) { (void)x; (void)y; }
 int gr_wide_supported(void) { return 1; }
-void gr_wide_configure(int wide_w, int offset) { (void)wide_w; (void)offset; }
+void gr_wide_configure(int wide_w, int offset, int y_margin, int band_height) { (void)wide_w; (void)offset; }
 static struct { int enabled, shift, left, right; } fixture_wide_view;
 void gr_wide_set_view(int enabled, int shift, int left, int right) {
     fixture_wide_view.enabled = enabled;

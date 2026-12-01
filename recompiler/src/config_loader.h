@@ -1447,6 +1447,7 @@ struct GameConfig {
     // sides while preserving the canonical 4:3 surface and guest VRAM. Runtime-
     // only gate; any game-specific init hook remains regen-class. Off by default.
     bool ws_clear_reveal = false;
+    bool ws_vertical_reveal = false;
 
     // [widescreen] nw_flat_backdrop — in the native-wide mirror only, stretch
     // untextured flat primitives across the wider output. This is for games

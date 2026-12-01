@@ -3658,7 +3658,7 @@ static void vkb_wide_set_view(int enabled, int shift, int pad_left, int pad_righ
     view_pad_right = pad_right;
 }
 
-static void vkb_wide_configure(int wide_w, int offset) {
+static void vkb_wide_configure(int wide_w, int offset, int y_margin, int band_height) {
     if (!s_ready) return;
     if (wide_w == s_wide_w && offset == s_wide_offset) return;
     flush_tex_batch(); flush_geometry();

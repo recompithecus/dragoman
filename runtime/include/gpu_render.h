@@ -138,7 +138,7 @@ void gr_set_draw_offset(int x, int y);
  * backend implements it; if not, the others are no-ops and the caller keeps
  * the canonical present path. */
 int  gr_wide_supported(void);
-void gr_wide_configure(int wide_w, int offset);
+void gr_wide_configure(int wide_w, int offset, int y_margin, int band_height);
 /* Presentation-only origin and padding, independent of the symmetric budget.
  * enabled also forbids reusing the canonical center: HUD and world may use
  * different origins. Backends must flush queued draws before changing this. */
@@ -225,7 +225,7 @@ typedef struct GpuRenderBackend {
     /* Native-wide compositor (optional; NULL on backends without it — the
      * facade then reports gr_wide_supported() == 0 and the caller keeps the
      * canonical present). */
-    void (*wide_configure)(int wide_w, int offset);
+    void (*wide_configure)(int wide_w, int offset, int y_margin, int band_height);
     void (*wide_set_view)(int enabled, int shift, int pad_left, int pad_right);
     void (*wide_set_target)(int base_x);
     void (*wide_disable_target)(void);

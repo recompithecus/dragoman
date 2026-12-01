@@ -197,6 +197,14 @@ present aspect. BIOS, FMV, menus and other title-classified 2D frames keep
 their 4:3 pillarbox policy. TombaRecomp's and RidgeRacerType4Recomp's
 `*.enhancement.widescreen` packages are worked examples.
 
+`[widescreen] vertical_reveal = true` opts an adaptive native-wide title into
+vertical reveal on OpenGL. It uses drawable pixels and keeps the guest draw
+coordinates and its native FMV path. The title must submit the additional
+world rows. The GL path supports the two contiguous scanout bands starting
+at 0 and one native display height, keeping their revealed rows disjoint.
+Other draw rectangles keep their own scissor. Windowed high-resolution tiles,
+stereo, netplay and the non-GL paths keep horizontal-only adaptive behavior.
+
 The native-wide draw-area early-out correction was independently identified
 and contributed by **OpokXeno** in
 [PR #73](https://github.com/mstan/psxrecomp/pull/73). The landed variant keeps

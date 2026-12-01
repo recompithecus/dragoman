@@ -1820,7 +1820,7 @@ void sw_wide_set_view(int enabled, int shift, int pad_left, int pad_right) {
     view_pad_right = pad_right;
 }
 
-void sw_wide_configure(int wide_w, int offset) {
+void sw_wide_configure(int wide_w, int offset, int y_margin, int band_height) {
     if (wide_w <= 0) { wide_free_all(); g_wide_w = 0; g_wide_off = 0; return; }
     if (wide_w != g_wide_w) wide_free_all();
     g_wide_w = wide_w;
