@@ -280,6 +280,27 @@ void codegen_emits_clip_edge_loads() {
           "unlisted lh stays vanilla");
 }
 
+void bg2d_startcol() {
+    PSXRecomp::CodeGenConfig config{};
+    config.ws_bg2d_startcol_site = kBase;
+    constexpr uint32_t sra = 0x00042903u;  // sra a1,a0,4
+    constexpr uint32_t andi = 0x3085003fu; // andi a1,a0,63
+    const auto direct = generate_first_instruction(sra, config).full_code;
+    check(direct.find("cpu->gpr[5] = (uint32_t)psx_ws_bg2d_startcol("
+                      "(int32_t)cpu->gpr[4] >> 4, 0xFFFFFFFFu)") != std::string::npos,
+          "an unmasked start column sign-extends and uses the destination register");
+    const auto wrapped = generate_first_instruction(andi, config).full_code;
+    check(wrapped.find("psx_ws_bg2d_startcol((int)(cpu->gpr[4] & 0x3Fu), 0x3Fu)") !=
+              std::string::npos,
+          "a ring start column retains its wrap mask");
+    check(exits_with_failure([&] { generate_first_instruction(kAddiuV0, config); }),
+          "an unrelated opcode fails main-EXE generation");
+    config.overlay_mode = true;
+    check(generate_first_instruction(kAddiuV0, config).full_code.find(
+              "psx_ws_bg2d_startcol(") == std::string::npos,
+          "an unrelated overlay opcode stays vanilla");
+}
+
 void main_exe_guards_fail_the_build() {
     PSXRecomp::CodeGenConfig bgez{};
     bgez.ws_cull_bgez_sites.insert(kBase);
@@ -780,6 +801,7 @@ int main(int argc, char** argv) {
     hash_identity_only_changes_when_used();
     codegen_emits_bgez();
     codegen_emits_clip_edge_loads();
+    bg2d_startcol();
     main_exe_guards_fail_the_build();
     branch_site_guards();
     overlay_matching_sites_emit_helpers();

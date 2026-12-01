@@ -1926,7 +1926,8 @@ int psx_ws_bg2d_cols(int base) {
  * their loop bound before calculating the starting column. */
 int psx_ws_bg2d_startcol(int col, unsigned mask) {
     mmx6_bg_refill_tick();
-    return (col - ws_bg2d_left_cols()) & (int)mask;
+    const int start = col - ws_bg2d_left_cols();
+    return mask == UINT32_MAX ? start : (start & (int)mask);
 }
 /* Start screen-x: LEFT*16 further left. */
 int psx_ws_bg2d_startx(int x)        { return x - ws_bg2d_left_cols() * 16; }
