@@ -88,6 +88,9 @@ void psx_mod_widescreen_set_world(int in_world);
 void psx_mod_widescreen_set_anchor(int anchor);
 void psx_mod_widescreen_set_window(int left_px, int void_left, int void_right);
 /* Total native-wide extra width in px (0 at 4:3) — the reveal budget. */
+/* Drawable camera: target left reveal and measured adjoining map, in native
+ * pixels. Report during world tile setup, before the draw list is submitted. */
+void psx_mod_widescreen_slide(int left_px, int map_left, int map_right);
 int32_t psx_mod_widescreen_extra(void);
 
 /*
@@ -127,6 +130,13 @@ int psx_mod_set_fixed_display_aspect(uint32_t numerator,
  */
 int psx_mod_set_adaptive_display_aspect(uint32_t max_numerator,
                                         uint32_t max_denominator);
+/* Follow the drawable with a centered square-pixel 320x240 native canvas. */
+void psx_mod_enable_drawable_hor_plus(void);
+/* Select integer fill for the GL drawable canvas. */
+void psx_mod_enable_integer_canvas(void);
+/* Choose whether the title's classified HUD packets follow picture edges. */
+void psx_mod_widescreen_hud_position(int edges, int dock_top);
+
 /*
  * Select a present-time video filter by its config token ("none", "sharp",
  * "scale2x", "scale3x", "2xsai", "super2xsai", "supereagle", "xbr2x",
