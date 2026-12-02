@@ -78,7 +78,7 @@ struct WidescreenCullKeepSite {
 struct WidescreenCullEdgeSite {
     uint32_t address = 0;
     uint32_t expected = 0; // guarded ADDI/ADDIU/SUBU instruction
-    uint32_t side = 0;     // 0 left, 1 right, 2 width, 3 bias (+left), 4 range (SLTIU, +left+right)
+    uint32_t side = 0;     // 0 left, 1 right, 2 width, 3 bias, 4 range, 5 top, 6 bottom, 7 height
 };
 
 // Aspect-scaled 12-bit angular half-extent. These sites load a positive angle
